@@ -80,8 +80,16 @@ test('refuses broken rules and warns about likely ones', () => {
     checkVersion({ ingredients: [{ ingredient: 'salt', nutrition: est(0) }] }).errors.join(),
     /no quantity, so give raw_text/,
   );
-  // A method can't be dropped to dodge the link checks.
+  // A method can't be dropped to dodge the link checks, even with no ingredients.
   assert.match(checkVersion({ ingredients, steps: [] }).errors.join(), /no steps/);
+  assert.match(checkVersion({ ingredients: [], steps: [] }).errors.join(), /no steps/);
+  // Imperial units on a line are refused like those in step text.
+  assert.match(
+    checkVersion({
+      ingredients: [{ ingredient: 'flour', quantity: 1, unit: 'cup', nutrition: est(450) }],
+    }).errors.join(),
+    /Line 0 \(flour\) is in cup/,
+  );
 });
 
 test('one wait per timer, one section is none, no leftovers from the base version', () => {

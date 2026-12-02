@@ -137,7 +137,7 @@ export function checkVersion(v: CheckedVersion, opts: CheckOptions = {}): Check 
   const lines = v.ingredients ?? [];
   const steps = v.steps ?? [];
 
-  if (lines.length && v.steps && !steps.length) problems.push('There are no steps. Give the method.');
+  if (v.steps && !steps.length) problems.push('There are no steps. Give the method.');
 
   // A swapped main can linger in the title and section names: a word that starts a base line this version
   // dropped ("chicken" when chicken breast became pumpkin), unless one of its own protein-rich lines still
@@ -223,6 +223,9 @@ export function checkVersion(v: CheckedVersion, opts: CheckOptions = {}): Check 
             `Line ${i} (${l.ingredient}): raw_text "${l.raw_text}" has words the app won't show. Put any prep in preparation.`,
           );
         }
+      }
+      if (l.unit && IMPERIAL.test(`${l.quantity ?? 1} ${l.unit}`)) {
+        problems.push(`Line ${i} (${l.ingredient}) is in ${l.unit}. Use g, ml, tsp or tbsp.`);
       }
       if (l.unit === 'tsp' && l.quantity != null && (l.quantity >= 3 || (l.quantity * 8) % 1)) {
         warnings.push(

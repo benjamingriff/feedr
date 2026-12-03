@@ -224,8 +224,10 @@ export function checkVersion(v: CheckedVersion, opts: CheckOptions = {}): Check 
           );
         }
       }
-      if (l.unit && IMPERIAL.test(`${l.quantity ?? 1} ${l.unit}`)) {
-        problems.push(`Line ${i} (${l.ingredient}) is in ${l.unit}. Use g, ml, tsp or tbsp.`);
+      // The amount is in the unit, or in raw_text for a line without a quantity ("1 cup flour").
+      const amount = l.quantity == null ? (l.raw_text ?? '') : `${l.quantity} ${l.unit ?? ''}`;
+      if (IMPERIAL.test(amount)) {
+        problems.push(`Line ${i} (${l.ingredient}) is in an imperial measure ("${amount}"). Use g, ml, tsp or tbsp.`);
       }
       if (l.unit === 'tsp' && l.quantity != null && (l.quantity >= 3 || (l.quantity * 8) % 1)) {
         warnings.push(

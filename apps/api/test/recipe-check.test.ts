@@ -88,7 +88,17 @@ test('refuses broken rules and warns about likely ones', () => {
     checkVersion({
       ingredients: [{ ingredient: 'flour', quantity: 1, unit: 'cup', nutrition: est(450) }],
     }).errors.join(),
-    /Line 0 \(flour\) is in cup/,
+    /Line 0 \(flour\) is in an imperial measure/,
+  );
+  assert.match(
+    checkVersion({
+      ingredients: [{ ingredient: 'flour', raw_text: '1 cup flour', nutrition: est(450) }],
+    }).errors.join(),
+    /imperial measure \("1 cup flour"\)/,
+  );
+  assert.doesNotMatch(
+    checkVersion({ ingredients: [{ ingredient: 'salt', raw_text: 'To taste', nutrition: est(0) }] }).errors.join(),
+    /imperial/,
   );
 });
 

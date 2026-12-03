@@ -96,10 +96,15 @@ test('refuses broken rules and warns about likely ones', () => {
     }).errors.join(),
     /imperial measure \("1 cup flour"\)/,
   );
-  assert.doesNotMatch(
-    checkVersion({ ingredients: [{ ingredient: 'salt', raw_text: 'To taste', nutrition: est(0) }] }).errors.join(),
-    /imperial/,
-  );
+  for (const [amount, imperial] of [
+    ['To taste', false],
+    ['100 ml milk', false],
+    ['4 fl oz milk', true],
+    ['4 fluid ounces milk', true],
+  ] as const) {
+    const errors = checkVersion({ ingredients: [{ ingredient: 'milk', raw_text: amount, nutrition: est(0) }] }).errors;
+    assert.equal(/imperial/.test(errors.join()), imperial, amount);
+  }
 });
 
 test('one wait per timer, one section is none, no leftovers from the base version', () => {

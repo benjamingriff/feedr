@@ -93,7 +93,7 @@ const DURATION = /\d+[½¼¾]?(?:\s*[–-]\s*\d+[½¼¾]?)?\s?(?:more\s)?(?:min(
 // A sentence opening "Meanwhile", "At the same time" or "While …": a separate task done during a wait.
 const PARALLEL = /^\s*(?:meanwhile|at the same time|while)\b|[.;:]\s*(?:meanwhile|at the same time|while)\b/i;
 const IMPERIAL =
-  /(?:\b\d+(?:[./]\d+)?|[½¼¾⅓⅔])\s*-?\s*(?:cups?|oz|ounces?|lbs?|pounds?|inch(?:es)?|°\s?F)(?![a-z])|\b\d{3}\s?F\b/i;
+  /(?:\b\d+(?:[./]\d+)?|[½¼¾⅓⅔])\s*-?\s*(?:(?:fl\.?|fluid)\s*)?(?:cups?|oz|ounces?|lbs?|pounds?|inch(?:es)?|°\s?F)(?![a-z])|\b\d{3}\s?F\b/i;
 const macroKcal = (n: { protein_g: number; carbs_g: number; fat_g: number }) =>
   4 * n.protein_g + 4 * n.carbs_g + 9 * n.fat_g;
 /** Whole-name matches of `names` in `text`, so "stock" alone doesn't count as "chicken stock". */

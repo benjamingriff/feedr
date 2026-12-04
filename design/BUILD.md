@@ -134,7 +134,8 @@ Supporting rules:
   stays on, and Close dismisses the modal.
 - **Step text and terms.**
   - Mark each ingredient term in the step text.
-  - Tapping a term toggles that ingredient's row as highlighted in "For this step".
+  - Tapping a term toggles that ingredient's row as highlighted in "For this step", and
+    moves the row to the top of the list. Untapping puts it back in recipe order.
   - Durations, matched with a regex such as `8–10 min`, `1 hr` or `30 seconds`, are weight
     600.
 - **"For this step".**

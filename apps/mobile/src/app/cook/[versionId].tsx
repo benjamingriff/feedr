@@ -145,13 +145,13 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
             if (!piece.term) return piece.text;
             const { line } = piece.term;
             const on = active === line.id;
-            // Dotted underline at rest; a solid accent block while its row is highlighted.
+            // Dotted underline at rest; accent text with no underline while its row is highlighted.
             return (
               <Text
                 key={i}
                 variant="cookStep"
-                color={on ? 'onAccent' : 'ink'}
-                style={on ? { backgroundColor: colors.accentFill } : underline('dotted', 5)}
+                color={on ? 'accent' : 'ink'}
+                style={on ? undefined : underline('dotted', 5)}
                 accessibilityRole="button"
                 accessibilityLabel={`${piece.text}: ${on ? 'hide' : 'show'} in the ingredients`}
                 onPress={() => setActive(on ? null : line.id)}

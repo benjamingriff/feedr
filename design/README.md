@@ -235,8 +235,7 @@ the rest are `line`.
 **Ingredient term in step text.**
 - Recipe page: the term is weight 500 with a dotted underline (offset 4).
 - Cook mode: the term has a dotted underline (offset 5).
-- Cook mode, active term: the underline is replaced by a solid `accentFill` block behind the
-  term, with the term in `onAccent`.
+- Cook mode, active term: the term turns accent and loses its underline.
 - Durations in cook-mode step text are weight 600.
 
 ## Screen notes

@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { LayoutAnimation, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import type { ShoppingItem, ShoppingList } from '@feedr/core';
 import { addDays, monday, today, weekRange } from '../dates';
@@ -52,7 +52,8 @@ const itemAmount = (item: ShoppingItem) =>
 
 /**
  * The week's shopping, grouped by aisle. `week` is the Monday to show; it defaults to this week.
- * Ticks stay on the device, and ticked rows stay where they are so the list doesn't jump.
+ * Ticks stay on the device. A ticked item moves to Ready at the bottom (already in the cupboard or
+ * in the trolley), and unticking it puts it back in its aisle.
  */
 export default function Shopping() {
   const params = useLocalSearchParams<{ week?: string }>();
@@ -62,9 +63,31 @@ export default function Shopping() {
   const { ticked, ready, set } = useTicks(start);
 
   const items = query.data?.items ?? [];
-  const aisles = [...new Set(items.map((i) => i.aisle))];
-  const tickedCount = items.filter((i) => ticked.includes(i.ingredient_id)).length;
-  const toggle = (id: string) => set(ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id]);
+  // The API sorts by aisle then name, so both lists keep that order.
+  const toGet = items.filter((i) => !ticked.includes(i.ingredient_id));
+  const got = items.filter((i) => ticked.includes(i.ingredient_id));
+  const aisles = [...new Set(toGet.map((i) => i.aisle))];
+  // One ease as a row moves between the aisles and Ready, so you can see where it went.
+  const update = (ids: string[]) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    set(ids);
+  };
+  const toggle = (id: string) => update(ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id]);
+
+  const row = (item: ShoppingItem, isTicked: boolean, last: boolean) => (
+    <IngredientRow
+      key={item.ingredient_id}
+      quantity={itemAmount(item)}
+      name={capitalise(item.ingredient)}
+      detail={item.recipes.join(' · ')}
+      tag={item.optional ? 'Optional' : undefined}
+      struck={isTicked}
+      checked={isTicked}
+      last={last}
+      onPress={ready ? () => toggle(item.ingredient_id) : undefined}
+      trailing={<Checkbox ticked={isTicked} />}
+    />
+  );
 
   return (
     <Screen refreshing={query.isRefetching} onRefresh={() => void query.refetch()}>
@@ -77,44 +100,27 @@ export default function Shopping() {
       {query.data && !items.length && <StateLine text="Nothing planned" />}
       {items.length > 0 && (
         <Gutter>
-          <SectionHeader
-            title={`${items.length} ${items.length === 1 ? 'item' : 'items'} · ${tickedCount} ticked`}
-            right={
-              <TextAction
-                label="Clear ticks"
-                disabled={!tickedCount}
-                onPress={() => set([])}
-                style={{ alignSelf: 'auto' }}
-              />
-            }
-            gap={4}
-          />
+          <SectionHeader title={toGet.length ? `${toGet.length} to get` : 'Nothing left to get'} gap={4} />
           {aisles.map((aisle, a) => {
-            const group = items.filter((i) => i.aisle === aisle);
+            const group = toGet.filter((i) => i.aisle === aisle);
             return (
               <View key={aisle}>
                 <GroupLabel label={aisle} first={a === 0} />
-                {group.map((item, i) => {
-                  const isTicked = ticked.includes(item.ingredient_id);
-                  return (
-                    <IngredientRow
-                      key={item.ingredient_id}
-                      quantity={itemAmount(item)}
-                      name={capitalise(item.ingredient)}
-                      detail={item.recipes.join(' · ')}
-                      tag={item.optional ? 'Optional' : undefined}
-                      struck={isTicked}
-                      checked={isTicked}
-                      // The last row of the whole list closes it; a group label closes the others.
-                      last={a === aisles.length - 1 && i === group.length - 1}
-                      onPress={ready ? () => toggle(item.ingredient_id) : undefined}
-                      trailing={<Checkbox ticked={isTicked} />}
-                    />
-                  );
-                })}
+                {/* The last row of the list closes it; a group label closes the others. */}
+                {group.map((item, i) => row(item, false, a === aisles.length - 1 && i === group.length - 1))}
               </View>
             );
           })}
+        </Gutter>
+      )}
+      {got.length > 0 && (
+        <Gutter style={{ paddingTop: 36 }}>
+          <SectionHeader
+            title={`Ready · ${got.length}`}
+            right={<TextAction label="Clear ticks" onPress={() => update([])} style={{ alignSelf: 'auto' }} />}
+            gap={14}
+          />
+          {got.map((item, i) => row(item, true, i === got.length - 1))}
         </Gutter>
       )}
     </Screen>

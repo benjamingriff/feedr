@@ -23,12 +23,15 @@ interface Account extends svc.Viewer {
 }
 
 const accounts: Account[] = [];
+/** Every home a test account has been in, for teardown: a home someone leaves stays behind. */
+const homes = new Set<string>();
 
 /** A new account in a home of its own, as sign-up makes it. */
 async function signUp(name: string): Promise<Account> {
   const user = (await svc.createAccount(name))!;
   const account = { id: user.id, householdId: user.household_id, token: await createAccessToken(user.id, 'test') };
   accounts.push(account);
+  homes.add(account.householdId);
   return account;
 }
 
@@ -53,11 +56,14 @@ before(async () => {
 });
 after(async () => {
   const ids = accounts.map((a) => a.id);
-  const homes = (await db.selectFrom('users').select('household_id').where('id', 'in', ids).execute()).map(
-    (u) => u.household_id,
-  );
+  for (const u of await db.selectFrom('users').select('household_id').where('id', 'in', ids).execute()) {
+    homes.add(u.household_id);
+  }
   await db.deleteFrom('users').where('id', 'in', ids).execute();
-  await db.deleteFrom('households').where('id', 'in', homes).execute();
+  await db
+    .deleteFrom('households')
+    .where('id', 'in', [...homes])
+    .execute();
   await db.destroy();
 });
 

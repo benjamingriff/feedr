@@ -97,7 +97,7 @@ pnpm seed <userId>           # the demo data: a home with a sample account, Jess
 pnpm account:nuke <userId>   # deletes all of an account's data, after you type "nuke"
 ```
 
-Seeding only fills an empty account in a home of its own, so nuke first to start again. Nuking keeps the account itself and its profile, so your Apple or Google sign-in and agent tokens still work afterwards. In a shared home, nuking moves the account to a home of its own and leaves the others their plan.
+Seeding only fills an empty account in a home of its own, so nuke first to start again. Nuking keeps the account itself and its profile, so your Apple or Google sign-in and agent tokens still work afterwards. In a shared home, nuking moves the account to a home of its own first. The others keep their plan, minus the account's meals from today on and every meal cooked from its recipes.
 
 These use the local database. The `prod:` versions do the same to the production database:
 

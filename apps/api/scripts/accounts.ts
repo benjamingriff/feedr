@@ -46,9 +46,7 @@ try {
     console.log(`This deletes ${describe(await accountDataCounts(user.id))}`);
     console.log(`from ${user.name}'s account (${user.id}, ${home}) on ${host}.`);
     if (home !== 'a home of its own') {
-      console.log(
-        'In a shared home, the planned cooks stay with the others, and the account moves to a home of its own.',
-      );
+      console.log('It moves to a home of its own first. The others keep their plan, minus its meals from today on.');
     }
     console.log('Meals cooked from its recipes go too, in any home that planned them.');
     console.log('The account, its profile, its sign-in and its agent tokens stay.');

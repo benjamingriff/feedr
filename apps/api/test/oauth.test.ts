@@ -51,7 +51,12 @@ const listTools = (authorization?: string) =>
 
 before(migrate);
 after(async () => {
-  await db.deleteFrom('users').where('clerk_user_id', '=', clerkUserId).execute();
+  const user = await db
+    .deleteFrom('users')
+    .where('clerk_user_id', '=', clerkUserId)
+    .returning('household_id')
+    .executeTakeFirst();
+  if (user) await db.deleteFrom('households').where('id', '=', user.household_id).execute();
   await db.destroy();
 });
 
@@ -103,8 +108,9 @@ test('an OAuth token for another audience is refused', async () => {
 });
 
 test('personal tokens still work on /mcp', async () => {
-  const userId = (await createAccount('Token'))!.id;
+  const { id: userId, household_id } = (await createAccount('Token'))!;
   const res = await listTools(`Bearer ${await createAccessToken(userId, 'test')}`);
   assert.equal(res.status, 200);
   await db.deleteFrom('users').where('id', '=', userId).execute();
+  await db.deleteFrom('households').where('id', '=', household_id).execute();
 });

@@ -87,7 +87,7 @@ Personal tokens are for Claude Code, scripts and `pnpm smoke:mcp`; connectors us
 
 ## Shared homes
 
-Every account gets a profile and a home of one at sign-up. A home's members share one meal plan and shopping list, and see each other's recipes and profiles, but each changes only their own. `POST /home/invites` makes a code that works once, for 7 days. `POST /home/join` with that code moves you into the home: your recipes and profile come with you, and your old plan stays behind. `POST /home/leave` gives you a home of your own again. The home you leave keeps its past, but loses your meals from today on and anything planned from your recipes. The app's screens for this are still mocks.
+Every account gets a profile and a home of one at sign-up. A home's members share one meal plan and shopping list, and see each other's recipes and profiles, but each changes only their own. `POST /home/invites` makes a code that works once, for 7 days. `POST /home/join` with that code moves you into the home: your recipes and profile come with you, and your old plan stays behind. `POST /home/leave` gives you a home of your own again. The home you leave keeps its past, but loses your meals from today on and anything planned after today from your recipes. The app's screens for this are still mocks.
 
 ## Seed or empty an account
 

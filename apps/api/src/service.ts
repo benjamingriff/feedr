@@ -1157,32 +1157,40 @@ export async function leaveHome(viewer: Viewer): Promise<Home> {
 
 /**
  * Moves an account to another home. The home it leaves keeps its past, including meals from the
- * account's recipes and its own past portions. From today on, it loses the account's portions and
- * anything cooked from the account's recipes, which it could no longer see. A home nobody is left
- * in keeps its plan, unseen.
+ * account's recipes and its own past portions. If others still live there, it loses the account's
+ * meals from today on, and dishes cooked after today from the account's recipes, which it could no
+ * longer see. A home nobody is left in keeps its whole plan, unseen.
  *
  * Shares are worked out from all of a service's portions, so removing one changes what the others
- * got. For a dish cooked before today, the account's later portions become unassigned leftovers
- * instead, so what people already ate stays as it was.
+ * got. For a dish cooked today or earlier, the account's portions from today become unassigned
+ * leftovers instead, so what people already ate stays as it was.
  */
 async function moveHome(trx: Transaction<DB>, viewer: Viewer, householdId: string) {
   const old = viewer.householdId;
-  await sql`
-    DELETE FROM services s USING recipe_versions v, recipes r
-    WHERE s.version_id = v.id AND v.recipe_id = r.id
-      AND s.household_id = ${old} AND r.user_id = ${viewer.id} AND s.cook_date >= current_date`.execute(trx);
-  const theirs = sql`
-    p.service_id = s.id AND s.household_id = ${old}
-      AND p.person_id IN (SELECT id FROM people WHERE user_id = ${viewer.id})
-      AND coalesce(p.date, s.cook_date) >= current_date`;
-  await sql`DELETE FROM portions p USING services s WHERE ${theirs} AND s.cook_date >= current_date`.execute(trx);
-  await sql`
-    UPDATE portions p SET person_id = NULL FROM services s
-    WHERE ${theirs} AND s.cook_date < current_date`.execute(trx);
-  // A service with no portions left has nobody to cook for.
-  await sql`
-    DELETE FROM services s
-    WHERE s.household_id = ${old} AND NOT EXISTS (SELECT 1 FROM portions p WHERE p.service_id = s.id)`.execute(trx);
+  const others = await trx
+    .selectFrom('users')
+    .select('id')
+    .where('household_id', '=', old)
+    .where('id', '!=', viewer.id)
+    .executeTakeFirst();
+  if (others) {
+    await sql`
+      DELETE FROM services s USING recipe_versions v, recipes r
+      WHERE s.version_id = v.id AND v.recipe_id = r.id
+        AND s.household_id = ${old} AND r.user_id = ${viewer.id} AND s.cook_date > current_date`.execute(trx);
+    const theirs = sql`
+      p.service_id = s.id AND s.household_id = ${old}
+        AND p.person_id IN (SELECT id FROM people WHERE user_id = ${viewer.id})
+        AND coalesce(p.date, s.cook_date) >= current_date`;
+    await sql`DELETE FROM portions p USING services s WHERE ${theirs} AND s.cook_date > current_date`.execute(trx);
+    await sql`
+      UPDATE portions p SET person_id = NULL FROM services s
+      WHERE ${theirs} AND s.cook_date <= current_date`.execute(trx);
+    // A service with no portions left has nobody to cook for.
+    await sql`
+      DELETE FROM services s
+      WHERE s.household_id = ${old} AND NOT EXISTS (SELECT 1 FROM portions p WHERE p.service_id = s.id)`.execute(trx);
+  }
   await trx.updateTable('users').set({ household_id: householdId }).where('id', '=', viewer.id).execute();
 }
 

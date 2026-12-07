@@ -92,7 +92,7 @@ app.post('/me/tokens', async (c) => {
 // Homes: invite someone with a code, join with one, or leave for a home of your own.
 app.post('/home/invites', async (c) => c.json(await svc.createInvite(viewer(c)), 201));
 app.post('/home/join', async (c) => {
-  const { code } = z.object({ code: z.string().min(1) }).parse(await c.req.json());
+  const { code } = z.object({ code: z.string().min(1) }).parse(await c.req.json().catch(() => ({})));
   return c.json(await svc.joinHome(viewer(c), code));
 });
 app.post('/home/leave', async (c) => c.json(await svc.leaveHome(viewer(c))));

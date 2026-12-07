@@ -114,11 +114,17 @@ export async function authenticate(header: string | undefined, oauthAudience?: s
   return { id: user.id, name: user.name, householdId: user.household_id, auth: 'clerk' };
 }
 
-/** A new account's name: the Clerk user's first name, from their Apple or Google sign-in, or "Me". */
+/**
+ * A new account's name: the Clerk user's first name, from their Apple or Google sign-in, or "Me".
+ * Sign-in waits for it, so it gives up after 3 seconds.
+ */
 async function clerkFirstName(clerkUserId: string): Promise<string> {
+  const lookup = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
+    .users.getUser(clerkUserId)
+    .then((user) => user.firstName?.trim() || 'Me');
+  const timeout = new Promise<string>((resolve) => setTimeout(() => resolve('Me'), 3000).unref());
   try {
-    const user = await createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(clerkUserId);
-    return user.firstName?.trim() || 'Me';
+    return await Promise.race([lookup, timeout]);
   } catch {
     return 'Me';
   }

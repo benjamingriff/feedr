@@ -44,7 +44,7 @@ Home ─┬─ Meal plan ── Recipe ── Cook mode ── Dish-up
 - **Meal plan** is the week, day by day, with who is eating what. "+ Add dinner" opens the cookbook to pick a recipe for that meal.
 - **Cookbook** lists recipes with search and meal-type filters: breakfast, lunch, dinner and treats. A treat is something sweet, like a weekend bake. Agents write the recipes; the app only reads them.
 - **Cook mode** shows one step at a time with that step's ingredients and a timer. Finishing a planned meal leads to **Dish-up**, which turns the cooked weight into grams per plate.
-- **Shopping list** is the week's ingredients by aisle. Ticks are kept on the phone.
+- **Shopping list** is the week's ingredients by aisle. Ticked items move to Ready at the bottom; ticks are kept on the phone.
 - **People** holds each person's targets.
 - **Account** shows who's signed in and holds the settings, sign out and account deletion. Long-press your account ID to show Agent access, which makes a personal token for testing. Shared homes are mocked there for now.
 

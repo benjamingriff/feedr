@@ -234,9 +234,8 @@ the rest are `line`.
 
 **Ingredient term in step text.**
 - Recipe page: the term is weight 500 with a dotted underline (offset 4).
-- Cook mode: the term has a dotted underline (offset 5) followed by a 17 mono accent "+".
-- Cook mode, active term: the term turns accent with a solid underline, and the "+"
-  becomes "−".
+- Cook mode: the term has a dotted underline (offset 5).
+- Cook mode, active term: the term turns accent and loses its underline.
 - Durations in cook-mode step text are weight 600.
 
 ## Screen notes
@@ -281,7 +280,7 @@ cookbook rows. A row opens the recipe.
   right, with the progress bar under it.
 - Next is a "Step 03 / 06" chip, with the recipe name on the right.
 - The step text is followed by "For this step", listing that step's ingredients.
-- Tapping a term in the step highlights its row.
+- Tapping a term in the step highlights its row and moves it to the top of the list.
 - The footer has the square back button and "Next · Step 04 →".
 
 **Shopping list.**

@@ -29,7 +29,7 @@ import {
   stepPieces,
 } from '../../recipe-parts';
 import { useApiQuery } from '../../store';
-import { GUTTER, mono, sans, underline, useColors } from '../../theme';
+import { GUTTER, sans, underline, useColors } from '../../theme';
 
 /** A step's countdown: `endsAt` while running, `left` seconds while paused or finished. */
 type Timer = { endsAt: number | null; left: number };
@@ -102,7 +102,9 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
       </View>
     );
 
-  const { lines, terms } = stepIngredients(step, version);
+  const { lines: listed, terms } = stepIngredients(step, version);
+  // The tapped line moves to the top, right under the step text; the rest keep the recipe's order.
+  const lines = active ? [...listed].sort((a, b) => Number(b.id === active) - Number(a.id === active)) : listed;
   const isLast = index === steps.length - 1;
 
   return (
@@ -144,20 +146,18 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
             if (!piece.term) return piece.text;
             const { line } = piece.term;
             const on = active === line.id;
+            // Dotted underline at rest; accent text with no underline while its row is highlighted.
             return (
               <Text
                 key={i}
                 variant="cookStep"
+                color={on ? 'accent' : 'ink'}
+                style={on ? undefined : underline('dotted', 5)}
                 accessibilityRole="button"
                 accessibilityLabel={`${piece.text}: ${on ? 'hide' : 'show'} in the ingredients`}
                 onPress={() => setActive(on ? null : line.id)}
               >
-                <Text variant="cookStep" color={on ? 'accent' : 'ink'} style={underline(on ? 'solid' : 'dotted', 5)}>
-                  {piece.text}
-                </Text>
-                <Text variant="cookStep" color="accent" style={{ fontFamily: mono[400], fontSize: 17 }}>
-                  {on ? '−' : '+'}
-                </Text>
+                {piece.text}
               </Text>
             );
           })}

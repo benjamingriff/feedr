@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_SLOT_SPLIT, SLOTS, type Person, type Slot } from '@feedr/core';
+import { DEFAULT_DAILY_KCAL, DEFAULT_SLOT_SPLIT, SLOTS, type Person, type Slot } from '@feedr/core';
 import { capitalise } from '../../format';
 import {
   BackLink,
@@ -33,7 +33,7 @@ function PersonForm({ person }: { person?: Person }) {
   const client = useQueryClient();
   const [name, setName] = useState(person?.name ?? '');
   const [weight, setWeight] = useState(person?.weight_kg?.toString() ?? '');
-  const [kcal, setKcal] = useState(person?.daily_kcal.toString() ?? '2000');
+  const [kcal, setKcal] = useState(person ? (person.daily_kcal?.toString() ?? '') : '2000');
   const [protein, setProtein] = useState(person?.daily_protein_g?.toString() ?? '');
   const split = person?.slot_split ?? DEFAULT_SLOT_SPLIT;
   // The split is edited as percentages and stored as fractions. toFixed drops float noise
@@ -55,8 +55,9 @@ function PersonForm({ person }: { person?: Person }) {
   const save = useMutation({
     mutationFn: () => {
       if (!name.trim()) throw new Error('Enter a name.');
-      const dailyKcal = Number(kcal);
-      if (!Number.isInteger(dailyKcal) || dailyKcal <= 0)
+      // Empty means no target: portions then use the default.
+      const dailyKcal = kcal.trim() ? Number(kcal) : null;
+      if (dailyKcal !== null && (!Number.isInteger(dailyKcal) || dailyKcal <= 0))
         throw new Error('Daily kcal must be a whole number above zero.');
       if (
         splitEdited &&
@@ -98,7 +99,14 @@ function PersonForm({ person }: { person?: Person }) {
           keyboardType="decimal-pad"
           placeholder="Optional"
         />
-        <Field label="Daily kcal" suffix="kcal" value={kcal} onChangeText={setKcal} keyboardType="number-pad" />
+        <Field
+          label="Daily kcal"
+          suffix="kcal"
+          value={kcal}
+          onChangeText={setKcal}
+          keyboardType="number-pad"
+          placeholder={`${DEFAULT_DAILY_KCAL} if empty`}
+        />
         <Field
           label="Daily protein"
           suffix="g"

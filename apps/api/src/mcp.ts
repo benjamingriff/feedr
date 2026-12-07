@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   DateRange,
   IsoDate,
-  PersonInput,
   PersonUpdate,
   PortionInput,
   PortionUpdate,
@@ -21,7 +20,9 @@ import type { AuthUser } from './auth.ts';
 import * as svc from './service.ts';
 import { checkRecipe, checkVersion, saveChecked, storedVersion } from './recipe-check.ts';
 
-const INSTRUCTIONS = `feedr stores recipes, plans meals and portions cooked dishes for a household.
+const INSTRUCTIONS = `feedr stores recipes, plans meals and portions cooked dishes for a home.
+
+Home: you act for the signed-in person, in a home of one or more people who share one meal plan and shopping list. list_people has everyone's profile; each person can change only their own (update_my_profile). A profile with no calorie target uses 2000 kcal a day, marked default_kcal. Each recipe belongs to the person who added it (its owner). You can read and plan anyone's recipes in the home, but only add or change versions of your own: plan someone else's versions as they are, and tell the user when none fits their targets.
 
 Adding recipes. Do steps 1 to 5 for each dish the user asked for, finishing one before starting the next:
 1. list_ingredients. If the user says who eats it or asks for targets, get_slot_targets for each of those meals.
@@ -109,7 +110,10 @@ async function run(fn: () => Promise<unknown>): Promise<Result> {
     return { content: [{ type: 'text', text: JSON.stringify(value === undefined ? { ok: true } : value) }] };
   } catch (error) {
     const message =
-      error instanceof svc.NotFoundError || error instanceof svc.InvalidError || error instanceof z.ZodError
+      error instanceof svc.NotFoundError ||
+      error instanceof svc.InvalidError ||
+      error instanceof svc.ForbiddenError ||
+      error instanceof z.ZodError
         ? error.message
         : 'Internal error';
     if (message === 'Internal error') console.error(error);
@@ -141,7 +145,7 @@ const ForMeals = z
   );
 
 export function buildMcpServer(user: AuthUser): McpServer {
-  const u = user.id;
+  const u = user;
   const server = new McpServer({ name: 'feedr', version: '0.1.0' }, { instructions: INSTRUCTIONS });
   const readOnly = { readOnlyHint: true };
 
@@ -164,28 +168,20 @@ export function buildMcpServer(user: AuthUser): McpServer {
     'list_people',
     {
       description:
-        'People in the household with weight, daily calorie/protein targets and how calories split across meal slots.',
+        "Everyone in the home: each person's profile, with weight, daily calorie/protein targets and how calories split across meal slots. you marks your own. user_id is whose profile it is, as recipes' owner.id. daily_kcal null means no target, and 2000 kcal is used.",
       inputSchema: {},
       annotations: readOnly,
     },
-    () => run(() => svc.listPeople(u)),
+    () => run(async () => (await svc.listPeople(u)).map((p) => ({ ...p, you: p.user_id === u.id }))),
   );
   server.registerTool(
-    'create_person',
+    'update_my_profile',
     {
       description:
-        'Add a person to cook for. slot_split defaults to breakfast 0.25, lunch 0.3, dinner 0.35, snack 0.1.',
-      inputSchema: PersonInput.shape,
+        "Update your own profile: name, weight, targets or slot split. slot_split defaults to breakfast 0.25, lunch 0.3, dinner 0.35, snack 0.1. Other people's profiles are theirs to change.",
+      inputSchema: PersonUpdate.shape,
     },
-    (input) => run(() => svc.createPerson(u, input)),
-  );
-  server.registerTool(
-    'update_person',
-    {
-      description: "Update a person's weight, targets or slot split.",
-      inputSchema: { person_id: id, ...PersonUpdate.shape },
-    },
-    ({ person_id, ...input }) => run(() => svc.updatePerson(u, person_id, input)),
+    (input) => run(async () => svc.updatePerson(u, (await svc.myProfile(u)).id, input)),
   );
   server.registerTool(
     'get_slot_targets',
@@ -212,8 +208,15 @@ export function buildMcpServer(user: AuthUser): McpServer {
     'search_recipes',
     {
       description:
-        'Find recipes by text or tag. Returns summaries with each version id, label, servings, prep and cook minutes and whole-batch kcal.',
-      inputSchema: { q: z.string().optional(), tag: z.string().optional() },
+        "Find recipes in the home's cookbook by text, tag or owner. Returns summaries with the owner, and each version id, label, servings, prep and cook minutes and whole-batch kcal.",
+      inputSchema: {
+        q: z.string().optional(),
+        tag: z.string().optional(),
+        owner: z
+          .string()
+          .optional()
+          .describe('"me" for your own recipes, or a user_id from list_people. Leave out for everyone\'s.'),
+      },
       annotations: readOnly,
     },
     (opts) => run(() => svc.searchRecipes(u, opts)),
@@ -258,7 +261,10 @@ export function buildMcpServer(user: AuthUser): McpServer {
   );
   server.registerTool(
     'archive_recipe',
-    { description: 'Hide a recipe from lists. Planned services keep working.', inputSchema: { recipe_id: id } },
+    {
+      description: 'Hide one of your recipes from lists. Planned services keep working.',
+      inputSchema: { recipe_id: id },
+    },
     ({ recipe_id }) => run(() => svc.archiveRecipe(u, recipe_id)),
   );
   server.registerTool(
@@ -279,11 +285,13 @@ export function buildMcpServer(user: AuthUser): McpServer {
     },
     ({ recipe_id, for_meals, ...input }) =>
       run(async () => {
+        const recipe = await svc.getRecipe(u, recipe_id);
+        svc.assertMine(u, recipe);
         const base = input.based_on_version_id
           ? await svc.getVersion(u, input.based_on_version_id).catch(() => undefined)
           : undefined;
         const baseNames = base?.ingredients.map((l) => l.ingredient);
-        const { title } = await svc.getRecipe(u, recipe_id);
+        const { title } = recipe;
         const check = checkVersion(input, { title, baseNames, ...(await checkContext(for_meals)) });
         return saveChecked([check], async () => {
           const created = await svc.createVersion(u, recipe_id, fromFields(input));
@@ -301,6 +309,7 @@ export function buildMcpServer(user: AuthUser): McpServer {
     ({ version_id, for_meals, ...input }) =>
       run(async () => {
         const version = await svc.getVersion(u, version_id);
+        svc.assertMine(u, await svc.getRecipe(u, version.recipe_id));
         const stored = storedVersion(version);
         if (input.ingredients && !input.steps && stored.steps?.length) {
           throw new svc.InvalidError("Replacing ingredients drops the steps' links to them. Send the steps too.");
@@ -434,7 +443,7 @@ export function buildMcpServer(user: AuthUser): McpServer {
     'get_shopping_list',
     {
       description:
-        'Combined ingredients, grouped by aisle, for every service cooked between start and end, or for the given version ids (repeat an id to count it twice).',
+        "The home's combined ingredients, grouped by aisle, for every service cooked between start and end, or for the given version ids (repeat an id to count it twice).",
       inputSchema: { start: IsoDate.optional(), end: IsoDate.optional(), version_ids: z.array(id).optional() },
       annotations: readOnly,
     },

@@ -11,7 +11,14 @@ pg.types.setTypeParser(1082, (v) => v);
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
 
 export interface DB {
-  users: { id: Generated<string>; name: string; clerk_user_id: string | null; created_at: Timestamp };
+  households: { id: Generated<string>; created_at: Timestamp };
+  users: {
+    id: Generated<string>;
+    name: string;
+    clerk_user_id: string | null;
+    household_id: string;
+    created_at: Timestamp;
+  };
   access_tokens: {
     id: Generated<string>;
     user_id: string;
@@ -25,7 +32,7 @@ export interface DB {
     user_id: string;
     name: string;
     weight_kg: number | null;
-    daily_kcal: number;
+    daily_kcal: number | null;
     daily_protein_g: number | null;
     slot_split: ColumnType<SlotSplit, string, string>;
     archived_at: Date | null;
@@ -95,7 +102,7 @@ export interface DB {
   };
   services: {
     id: Generated<string>;
-    user_id: string;
+    household_id: string;
     version_id: string;
     cook_date: string;
     cooked_weight_g: number | null;
@@ -109,6 +116,15 @@ export interface DB {
     date: string | null;
     slot: Slot | null;
     target_kcal: number;
+    created_at: Timestamp;
+  };
+  invites: {
+    code: string;
+    household_id: string;
+    created_by: string | null;
+    expires_at: Date;
+    used_by: string | null;
+    used_at: Date | null;
     created_at: Timestamp;
   };
   schema_migrations: { name: string; applied_at: Timestamp };

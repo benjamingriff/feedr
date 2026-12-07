@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import type { Person } from '@feedr/core';
+import { DEFAULT_DAILY_KCAL, type Person } from '@feedr/core';
 import { num } from '../../format';
 import {
   ArrowLane,
@@ -37,7 +37,9 @@ export default function People() {
               <Text variant="itemName">{person.name}</Text>
               <Text variant="secondary">
                 {[
-                  `${num(person.daily_kcal)} kcal`,
+                  person.daily_kcal == null
+                    ? `${num(DEFAULT_DAILY_KCAL)} kcal (default)`
+                    : `${num(person.daily_kcal)} kcal`,
                   person.daily_protein_g != null && `${num(person.daily_protein_g)} g protein`,
                 ]
                   .filter(Boolean)

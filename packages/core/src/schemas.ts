@@ -17,10 +17,16 @@ export const SlotSplit = z.object({
 export type SlotSplit = z.infer<typeof SlotSplit>;
 export const DEFAULT_SLOT_SPLIT: SlotSplit = { breakfast: 0.25, lunch: 0.3, dinner: 0.35, snack: 0.1 };
 
+/** A profile: someone in the home, with targets they can leave empty. */
 export const PersonInput = z.object({
   name: z.string().min(1),
   weight_kg: z.number().positive().nullish(),
-  daily_kcal: z.number().int().positive(),
+  daily_kcal: z
+    .number()
+    .int()
+    .positive()
+    .nullish()
+    .describe('Daily calorie target. null clears it, and the default of 2000 kcal is used for portions.'),
   daily_protein_g: z.number().nonnegative().nullish(),
   slot_split: SlotSplit.optional(),
 });

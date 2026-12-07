@@ -14,6 +14,7 @@ process.env.CLERK_JWT_KEY = publicKey.export({ type: 'spki', format: 'pem' }).to
 const { app } = await import('../src/app.ts');
 const { createAccessToken } = await import('../src/auth.ts');
 const { db, migrate } = await import('../src/db.ts');
+const { createAccount } = await import('../src/service.ts');
 
 const MCP_URL = 'https://feedr.example.com/mcp';
 const METADATA_URL = 'https://feedr.example.com/.well-known/oauth-protected-resource/mcp';
@@ -83,7 +84,15 @@ test('an OAuth token for /mcp signs in its Clerk user, and only on /mcp', async 
   assert.equal(res.status, 200, await res.clone().text());
   const body = (await res.json()) as { result: { tools: unknown[] } };
   assert.ok(body.result.tools.length > 0);
-  assert.ok(await db.selectFrom('users').select('id').where('clerk_user_id', '=', clerkUserId).executeTakeFirst());
+  // First sign-in makes the account in a home of its own, with a profile that has no targets yet.
+  const user = await db
+    .selectFrom('users as u')
+    .innerJoin('people as p', 'p.user_id', 'u.id')
+    .select(['u.household_id', 'p.daily_kcal'])
+    .where('u.clerk_user_id', '=', clerkUserId)
+    .executeTakeFirstOrThrow();
+  assert.ok(user.household_id);
+  assert.equal(user.daily_kcal, null);
 
   assert.equal((await app.request('/me', { headers: { Authorization: `Bearer ${token}` } })).status, 401);
 });
@@ -94,7 +103,7 @@ test('an OAuth token for another audience is refused', async () => {
 });
 
 test('personal tokens still work on /mcp', async () => {
-  const userId = (await db.insertInto('users').values({ name: 'Token' }).returning('id').executeTakeFirstOrThrow()).id;
+  const userId = (await createAccount('Token'))!.id;
   const res = await listTools(`Bearer ${await createAccessToken(userId, 'test')}`);
   assert.equal(res.status, 200);
   await db.deleteFrom('users').where('id', '=', userId).execute();

@@ -1,34 +1,79 @@
 import { after, before, test } from 'node:test';
+import { sql } from 'kysely';
 import assert from 'node:assert/strict';
-import type { Plan, Recipe, RecipeSummary, RecipeVersion, Service, ShoppingList } from '@feedr/core';
+import type {
+  HomeInvite,
+  Me,
+  Person,
+  Plan,
+  Recipe,
+  RecipeSummary,
+  RecipeVersion,
+  Service,
+  ShoppingList,
+} from '@feedr/core';
 import { app } from '../src/app.ts';
 import { createAccessToken } from '../src/auth.ts';
 import { db, migrate } from '../src/db.ts';
 import * as svc from '../src/service.ts';
 
-let token = '';
+/** A test account: its token and the Viewer the service functions take. */
+interface Account extends svc.Viewer {
+  token: string;
+}
+
+const accounts: Account[] = [];
+
+/** A new account in a home of its own, as sign-up makes it. */
+async function signUp(name: string): Promise<Account> {
+  const user = (await svc.createAccount(name))!;
+  const account = { id: user.id, householdId: user.household_id, token: await createAccessToken(user.id, 'test') };
+  accounts.push(account);
+  return account;
+}
+
+/** Moves `account` into `host`'s home with an invite, as the app does. */
+async function join(account: Account, host: Account) {
+  const invite = await callAs<HomeInvite>(host, 'POST', '/home/invites', undefined, 201);
+  await callAs(account, 'POST', '/home/join', { code: invite.code });
+  account.householdId = host.householdId;
+}
+
+let me: Account;
 let userId = '';
+/** Shares the test account's home, so plans are for two. */
+let sam: Account;
 
 before(async () => {
   await migrate();
-  userId = (await db.insertInto('users').values({ name: 'Test' }).returning('id').executeTakeFirstOrThrow()).id;
-  token = await createAccessToken(userId, 'test');
+  me = await signUp('Test');
+  userId = me.id;
+  sam = await signUp('Sam');
+  await join(sam, me);
 });
 after(async () => {
-  await db.deleteFrom('users').where('id', '=', userId).execute();
+  const ids = accounts.map((a) => a.id);
+  const homes = (await db.selectFrom('users').select('household_id').where('id', 'in', ids).execute()).map(
+    (u) => u.household_id,
+  );
+  await db.deleteFrom('users').where('id', 'in', ids).execute();
+  await db.deleteFrom('households').where('id', 'in', homes).execute();
   await db.destroy();
 });
 
-async function call<T>(method: string, path: string, body?: unknown, status = 200): Promise<T> {
+async function callAs<T>(account: Account, method: string, path: string, body?: unknown, status = 200): Promise<T> {
   const res = await app.request(path, {
     method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
   assert.equal(res.status, status, `${method} ${path}: ${text}`);
   return (text ? JSON.parse(text) : undefined) as T;
 }
+const call = <T>(method: string, path: string, body?: unknown, status = 200) =>
+  callAs<T>(me, method, path, body, status);
+const profileOf = async (account: Account) => (await svc.listPeople(account)).find((p) => p.user_id === account.id)!;
 
 const nutrition = (kcal: number, protein_g: number) => ({
   kcal,
@@ -49,18 +94,17 @@ test('rejects missing and bad tokens', async () => {
 });
 
 test('recipe → version → service → plan → shopping', async () => {
-  const me = await call<{ id: string }>(
-    'POST',
-    '/people',
-    { name: 'Ben', weight_kg: 80, daily_kcal: 2800, daily_protein_g: 180 },
-    201,
-  );
-  const sam = await call<{ id: string }>(
-    'POST',
-    '/people',
-    { name: 'Sam', daily_kcal: 2000, daily_protein_g: 110 },
-    201,
-  );
+  // Each member sets their own profile's targets.
+  const ben = await call<Person>('PATCH', `/people/${(await profileOf(me)).id}`, {
+    name: 'Ben',
+    weight_kg: 80,
+    daily_kcal: 2800,
+    daily_protein_g: 180,
+  });
+  const samProfile = await callAs<Person>(sam, 'PATCH', `/people/${(await profileOf(sam)).id}`, {
+    daily_kcal: 2000,
+    daily_protein_g: 110,
+  });
 
   const recipe = await call<Recipe>(
     'POST',
@@ -87,7 +131,10 @@ test('recipe → version → service → plan → shopping', async () => {
   assert.equal(recipe.versions[0]!.label, 'Original');
   assert.equal(recipe.versions[0]!.ingredients[1]!.ingredient, 'onion');
 
-  const targets = await call<{ total_kcal: number }>('GET', `/slot-targets?slot=dinner&person_ids=${me.id},${sam.id}`);
+  const targets = await call<{ total_kcal: number }>(
+    'GET',
+    `/slot-targets?slot=dinner&person_ids=${ben.id},${samProfile.id}`,
+  );
   assert.equal(targets.total_kcal, 1680);
 
   const version = await call<RecipeVersion>(
@@ -119,10 +166,10 @@ test('recipe → version → service → plan → shopping', async () => {
       version_id: version.id,
       cook_date: '2026-11-02',
       portions: [
-        { person_id: me.id, date: '2026-11-02', slot: 'dinner' },
-        { person_id: sam.id, date: '2026-11-02', slot: 'dinner' },
-        { person_id: me.id, date: '2026-11-03', slot: 'lunch' },
-        { person_id: sam.id, date: '2026-11-03', slot: 'lunch' },
+        { person_id: ben.id, date: '2026-11-02', slot: 'dinner' },
+        { person_id: samProfile.id, date: '2026-11-02', slot: 'dinner' },
+        { person_id: ben.id, date: '2026-11-03', slot: 'lunch' },
+        { person_id: samProfile.id, date: '2026-11-03', slot: 'lunch' },
       ],
     },
     201,
@@ -146,7 +193,7 @@ test('recipe → version → service → plan → shopping', async () => {
 
   const plan = await call<Plan>('GET', '/plan?start=2026-11-02&end=2026-11-08');
   assert.equal(plan.days.length, 7);
-  const monBen = plan.days[0]!.people.find((p) => p.person_id === me.id)!;
+  const monBen = plan.days[0]!.people.find((p) => p.person_id === ben.id)!;
   assert.equal(monBen.meals.length, 1);
   assert.equal(monBen.meals[0]!.recipe_title, 'Chicken curry');
   assert.ok(Math.abs(monBen.totals.kcal! - (2910 * 980) / 3120) < 0.2);
@@ -155,7 +202,7 @@ test('recipe → version → service → plan → shopping', async () => {
   const withSpare = await call<Service>('POST', `/services/${service.id}/portions`, [{ target_kcal: 500 }]);
   const spare = withSpare.portions.find((p) => p.person_id === null)!;
   assert.equal((await call<Plan>('GET', '/plan?start=2026-11-02&end=2026-11-08')).unassigned.length, 1);
-  await call('PATCH', `/portions/${spare.id}`, { person_id: me.id, date: '2026-11-04', slot: 'lunch' });
+  await call('PATCH', `/portions/${spare.id}`, { person_id: ben.id, date: '2026-11-04', slot: 'lunch' });
   assert.equal((await call<Plan>('GET', '/plan?start=2026-11-02&end=2026-11-08')).unassigned.length, 0);
 
   const shopping = await call<ShoppingList>('GET', '/shopping?start=2026-11-01&end=2026-11-07');
@@ -256,7 +303,7 @@ test('plan_services plans a batch atomically', async () => {
     const res = await app.request('/mcp', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${me.token}`,
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
       },
@@ -292,21 +339,22 @@ test('plan_services plans a batch atomically', async () => {
   for (const s of planned) await call('DELETE', `/services/${s.id}`, undefined, 204);
 });
 
-test('cannot read another user’s data', async () => {
-  const other = (await db.insertInto('users').values({ name: 'Other' }).returning('id').executeTakeFirstOrThrow()).id;
-  const otherToken = await createAccessToken(other, 'other');
+test('cannot read another home’s data', async () => {
+  const other = await signUp('Other');
   const recipes = await call<Recipe[]>('GET', '/recipes');
-  const res = await app.request(`/recipes/${recipes[0]!.id}`, { headers: { Authorization: `Bearer ${otherToken}` } });
-  assert.equal(res.status, 404);
-  await db.deleteFrom('users').where('id', '=', other).execute();
+  await callAs(other, 'GET', `/recipes/${recipes[0]!.id}`, undefined, 404);
+  assert.deepEqual(await callAs(other, 'GET', '/recipes'), []);
+  assert.deepEqual(
+    (await callAs<Person[]>(other, 'GET', '/people')).map((p) => p.name),
+    ['Other'],
+  );
 });
 
-test('clearing an account deletes its data but keeps the account, its tokens and other accounts', async () => {
-  const other = (await db.insertInto('users').values({ name: 'Clear me' }).returning('id').executeTakeFirstOrThrow())
-    .id;
-  const otherToken = await createAccessToken(other, 'agent');
-  const person = await svc.createPerson(other, { name: 'Sam', daily_kcal: 2000 });
-  const recipe = await svc.createRecipe(other, {
+test('clearing an account deletes its data but keeps the account, its profile, its tokens and other accounts', async () => {
+  const account = await signUp('Clear me');
+  const other = account.id;
+  const person = await profileOf(account);
+  const recipe = await svc.createRecipe(account, {
     title: 'Toast',
     original: {
       servings: 1,
@@ -315,7 +363,7 @@ test('clearing an account deletes its data but keeps the account, its tokens and
       nutrition: nutrition(200, 8),
     },
   });
-  await svc.planService(other, {
+  await svc.planService(account, {
     version_id: recipe.versions[0]!.id,
     cook_date: '2026-12-07',
     portions: [{ person_id: person.id, date: '2026-12-07', slot: 'breakfast' }],
@@ -324,11 +372,9 @@ test('clearing an account deletes its data but keeps the account, its tokens and
 
   await svc.clearAccountData(other);
 
-  assert.deepEqual(await svc.accountDataCounts(other), { people: 0, recipes: 0, ingredients: 0, services: 0 });
+  assert.deepEqual(await svc.accountDataCounts(other), { people: 1, recipes: 0, ingredients: 0, services: 0 });
   assert.deepEqual(await svc.accountDataCounts(userId), before);
-  const res = await app.request('/recipes', { headers: { Authorization: `Bearer ${otherToken}` } });
-  assert.equal(res.status, 200);
-  await db.deleteFrom('users').where('id', '=', other).execute();
+  await callAs(account, 'GET', '/recipes');
 });
 
 test('per-line estimates add up to the batch nutrition', async () => {
@@ -337,7 +383,7 @@ test('per-line estimates add up to the batch nutrition', async () => {
     raw_text: ingredient,
     nutrition: { kcal, protein_g, carbs_g: 10, fat_g: 5 },
   });
-  const recipe = await svc.createRecipe(userId, {
+  const recipe = await svc.createRecipe(me, {
     title: 'Beans on toast',
     original: {
       servings: 1,
@@ -357,15 +403,15 @@ test('per-line estimates add up to the batch nutrition', async () => {
   );
   // New ingredients without figures would leave the old totals describing other amounts.
   await assert.rejects(
-    svc.updateVersion(userId, recipe.versions[0]!.id, { ingredients: [{ ingredient: 'bread', raw_text: 'bread' }] }),
+    svc.updateVersion(me, recipe.versions[0]!.id, { ingredients: [{ ingredient: 'bread', raw_text: 'bread' }] }),
     svc.InvalidError,
   );
-  await svc.deleteRecipe(userId, recipe.id);
+  await svc.deleteRecipe(me, recipe.id);
 });
 
 test('deleting a recipe removes it, unless a planned service uses it', async () => {
   const toast = () =>
-    svc.createRecipe(userId, {
+    svc.createRecipe(me, {
       title: 'Toast',
       original: {
         servings: 1,
@@ -375,18 +421,18 @@ test('deleting a recipe removes it, unless a planned service uses it', async () 
       },
     });
   const unused = await toast();
-  await svc.deleteRecipe(userId, unused.id);
-  await assert.rejects(svc.getRecipe(userId, unused.id), svc.NotFoundError);
+  await svc.deleteRecipe(me, unused.id);
+  await assert.rejects(svc.getRecipe(me, unused.id), svc.NotFoundError);
 
   const planned = await toast();
-  const service = await svc.planService(userId, {
+  const service = await svc.planService(me, {
     version_id: planned.versions[0]!.id,
     cook_date: '2026-12-07',
     portions: [{ target_kcal: 200 }],
   });
-  await assert.rejects(svc.deleteRecipe(userId, planned.id), svc.InvalidError);
-  await svc.deleteService(userId, service.id);
-  await svc.deleteRecipe(userId, planned.id);
+  await assert.rejects(svc.deleteRecipe(me, planned.id), svc.InvalidError);
+  await svc.deleteService(me, service.id);
+  await svc.deleteRecipe(me, planned.id);
 });
 
 test('MCP lists tools and calls them', async () => {
@@ -394,7 +440,7 @@ test('MCP lists tools and calls them', async () => {
     const res = await app.request('/mcp', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${me.token}`,
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
       },
@@ -432,4 +478,179 @@ test('MCP lists tools and calls them', async () => {
     arguments: { recipe_id: '00000000-0000-4000-8000-000000000000' },
   });
   assert.equal(bad.result.isError, true);
+});
+
+test('a shared home: invite, join, plan from each other’s cookbooks, shop, leave', async () => {
+  const ana = await signUp('Ana');
+  const bo = await signUp('Bo');
+  // Sign-up makes a home of one, with a profile and no targets.
+  const anaMe = await callAs<Me>(ana, 'GET', '/me');
+  assert.deepEqual(
+    anaMe.home.members.map((m) => m.name),
+    ['Ana'],
+  );
+  assert.equal((await profileOf(ana)).daily_kcal, null);
+
+  // Bo joins Ana's home. The code works however it's typed, and only once.
+  const invite = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
+  const typed = `${invite.code.slice(0, 4).toLowerCase()}-${invite.code.slice(4)}`;
+  const home = await callAs<Me['home']>(bo, 'POST', '/home/join', { code: typed });
+  bo.householdId = ana.householdId;
+  assert.deepEqual(
+    home.members.map((m) => m.name),
+    ['Ana', 'Bo'],
+  );
+  await callAs(bo, 'POST', '/home/join', { code: invite.code }, 400);
+  const own = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
+  await callAs(ana, 'POST', '/home/join', { code: own.code }, 400);
+  const late = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
+  await db
+    .updateTable('invites')
+    .set({ expires_at: new Date(Date.now() - 1000) })
+    .where('code', '=', late.code)
+    .execute();
+  await callAs(await signUp('Cy'), 'POST', '/home/join', { code: late.code }, 400);
+
+  // Each cookbook stays its owner's. Their onions are separate catalogue rows.
+  const recipe = (title: string, onion: string) => ({
+    title,
+    original: {
+      servings: 2,
+      ingredients: [
+        {
+          ingredient: onion,
+          aisle: 'Produce',
+          quantity: 1,
+          nutrition: { kcal: 40, protein_g: 1, carbs_g: 9, fat_g: 0 },
+        },
+      ],
+      steps: [{ text: `Cook the ${onion.toLowerCase()}.`, ingredients: [{ line: 0 }] }],
+    },
+  });
+  const soup = await callAs<Recipe>(ana, 'POST', '/recipes', recipe('Onion soup', 'onion'), 201);
+  const dal = await callAs<Recipe>(bo, 'POST', '/recipes', recipe('Dal', 'Onion'), 201);
+  assert.deepEqual(dal.owner, { id: bo.id, name: 'Bo' });
+  const titles = (rs: RecipeSummary[]) => rs.map((r) => r.title).sort();
+  assert.deepEqual(titles(await callAs(ana, 'GET', '/recipes')), ['Dal', 'Onion soup']);
+  assert.deepEqual(titles(await callAs(ana, 'GET', '/recipes?owner=me')), ['Onion soup']);
+  assert.deepEqual(titles(await callAs(ana, 'GET', `/recipes?owner=${bo.id}`)), ['Dal']);
+  await callAs(ana, 'GET', '/recipes?owner=nope', undefined, 400);
+
+  // Ana can read Bo's recipe and profile, but not change them.
+  await callAs(ana, 'GET', `/recipes/${dal.id}`);
+  const dalVersion = dal.versions[0]!.id;
+  await callAs(ana, 'PATCH', `/recipes/${dal.id}`, { title: 'Ana’s dal' }, 403);
+  await callAs(ana, 'POST', `/recipes/${dal.id}/versions`, { ...recipe('x', 'onion').original, label: 'Big' }, 403);
+  await callAs(ana, 'PATCH', `/versions/${dalVersion}`, { label: 'Big' }, 403);
+  await callAs(ana, 'DELETE', `/versions/${dalVersion}`, undefined, 403);
+  await callAs(ana, 'DELETE', `/recipes/${dal.id}`, undefined, 403); // archives
+  await assert.rejects(svc.deleteRecipe(ana, dal.id), svc.ForbiddenError);
+  await callAs(ana, 'PATCH', `/people/${(await profileOf(bo)).id}`, { daily_kcal: 1500 }, 403);
+  const mcp = await app.request('/mcp', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${ana.token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'create_recipe_version',
+        arguments: {
+          recipe_id: dal.id,
+          based_on_version_id: dalVersion,
+          ...recipe('x', 'onion').original,
+          label: 'Big',
+        },
+      },
+    }),
+  });
+  const refused = ((await mcp.json()) as { result: { isError: boolean; content: { text: string }[] } }).result;
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0]!.text, /Dal" is Bo's recipe/);
+
+  // Without targets, both get the default. Ana plans Bo's dal for both; Bo sees the same plan.
+  const targets = await callAs<{ people: { kcal: number; default_kcal: boolean }[] }>(
+    ana,
+    'GET',
+    '/slot-targets?slot=dinner',
+  );
+  assert.deepEqual(
+    targets.people.map((p) => [p.kcal, p.default_kcal]),
+    [
+      [700, true],
+      [700, true],
+    ],
+  );
+  const { today } = (await sql<{ today: string }>`SELECT current_date::text AS today`.execute(db)).rows[0]!;
+  const shift = (days: number) => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const [yesterday, tomorrow] = [shift(-1), shift(1)];
+  const both = [await profileOf(ana), await profileOf(bo)];
+  const plan = (who: Account, versionId: string, date: string) =>
+    callAs<Service>(
+      who,
+      'POST',
+      '/services',
+      {
+        version_id: versionId,
+        cook_date: date,
+        portions: both.map((p) => ({ person_id: p.id, date, slot: 'dinner' })),
+      },
+      201,
+    );
+  const pastDal = await plan(ana, dalVersion, yesterday);
+  const futureDal = await plan(ana, dalVersion, tomorrow);
+  const futureSoup = await plan(bo, soup.versions[0]!.id, tomorrow);
+  const range = `/plan?start=${yesterday}&end=${tomorrow}`;
+  assert.deepEqual(await callAs<Plan>(bo, 'GET', range), await callAs<Plan>(ana, 'GET', range));
+  const monDinner = (await callAs<Plan>(bo, 'GET', range)).days[0]!.people.map((p) => [p.name, p.meals.length]);
+  assert.deepEqual(monDinner, [
+    ['Ana', 1],
+    ['Bo', 1],
+  ]);
+
+  // Two catalogues' onions are one item on the list.
+  const list = await callAs<ShoppingList>(bo, 'GET', `/shopping?start=${tomorrow}&end=${tomorrow}`);
+  assert.deepEqual(
+    list.items.map((i) => [i.ingredient.toLowerCase(), i.amounts]),
+    [['onion', [{ quantity: 2, unit: null }]]],
+  );
+
+  // Bo leaves. Ana keeps the past, including Bo's meal; from today, Bo's dal and Bo's portions go.
+  const left = await callAs<Me['home']>(bo, 'POST', '/home/leave');
+  assert.deepEqual(
+    left.members.map((m) => m.name),
+    ['Bo'],
+  );
+  bo.householdId = left.id;
+  // Nobody can leave a home of one.
+  await callAs(bo, 'POST', '/home/leave', undefined, 400);
+  await callAs(ana, 'POST', '/home/leave', undefined, 400);
+  const after = await callAs<Plan>(ana, 'GET', range);
+  assert.deepEqual(
+    after.days.map((d) => d.people.map((p) => [p.name, p.meals.map((m) => m.recipe_title)])),
+    [
+      [
+        ['Ana', ['Dal']],
+        ['Bo', ['Dal']],
+      ],
+      [['Ana', []]],
+      [['Ana', ['Onion soup']]],
+    ],
+  );
+  await callAs(ana, 'GET', `/services/${pastDal.id}`);
+  await callAs(ana, 'GET', `/services/${futureDal.id}`, undefined, 404);
+  assert.equal((await callAs<Service>(ana, 'GET', `/services/${futureSoup.id}`)).portions.length, 1);
+  // Bo starts with an empty plan and keeps their recipes, but can't delete one Ana's past plan uses.
+  assert.equal((await callAs<Plan>(bo, 'GET', range)).days.flatMap((d) => d.people.flatMap((p) => p.meals)).length, 0);
+  assert.deepEqual(titles(await callAs(bo, 'GET', '/recipes')), ['Dal']);
+  await callAs(ana, 'GET', `/recipes/${dal.id}`, undefined, 404);
+  await assert.rejects(svc.deleteRecipe(bo, dal.id), /home you've left/);
 });

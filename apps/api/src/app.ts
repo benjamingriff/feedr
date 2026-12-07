@@ -3,7 +3,6 @@ import { cors } from 'hono/cors';
 import { z, ZodError } from 'zod';
 import {
   DateRange,
-  PersonInput,
   PersonUpdate,
   PortionInput,
   PortionUpdate,
@@ -35,6 +34,7 @@ app.use(
 app.onError((err, c) => {
   if (err instanceof ZodError) return c.json({ error: 'Invalid request', issues: err.issues }, 400);
   if (err instanceof svc.NotFoundError) return c.json({ error: err.message }, 404);
+  if (err instanceof svc.ForbiddenError) return c.json({ error: err.message }, 403);
   if (err instanceof svc.InvalidError) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: 'Internal error' }, 500);
@@ -72,79 +72,91 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-const uid = (c: { get: (k: 'user') => AuthUser }) => c.get('user').id;
+/** The signed-in account and its home, which every service call takes. */
+const viewer = (c: { get: (k: 'user') => AuthUser }) => c.get('user');
 const ids = (v: string | undefined) => (v ? v.split(',').filter(Boolean) : undefined);
 
 app.all('/mcp', (c) => handleMcp(c, c.get('user')));
 
-app.get('/me', (c) => {
-  const { id, name, auth } = c.get('user');
-  return c.json<Me>({ id, name, auth });
+app.get('/me', async (c) => {
+  const user = c.get('user');
+  return c.json<Me>({ id: user.id, name: user.name, auth: user.auth, home: await svc.getHome(user) });
 });
 app.post('/me/tokens', async (c) => {
   const { name } = z
     .object({ name: z.string().min(1).default('Agent token') })
     .parse(await c.req.json().catch(() => ({})));
-  return c.json({ token: await createAccessToken(uid(c), name) }, 201);
+  return c.json({ token: await createAccessToken(viewer(c).id, name) }, 201);
 });
 
-app.get('/people', async (c) => c.json(await svc.listPeople(uid(c))));
-app.post('/people', async (c) => c.json(await svc.createPerson(uid(c), PersonInput.parse(await c.req.json())), 201));
+// Homes: invite someone with a code, join with one, or leave for a home of your own.
+app.post('/home/invites', async (c) => c.json(await svc.createInvite(viewer(c)), 201));
+app.post('/home/join', async (c) => {
+  const { code } = z.object({ code: z.string().min(1) }).parse(await c.req.json());
+  return c.json(await svc.joinHome(viewer(c), code));
+});
+app.post('/home/leave', async (c) => c.json(await svc.leaveHome(viewer(c))));
+
+// Profiles: everyone in the home. Each account has one, made at sign-up, and only it can change it.
+app.get('/people', async (c) => c.json(await svc.listPeople(viewer(c))));
 app.patch('/people/:id', async (c) =>
-  c.json(await svc.updatePerson(uid(c), c.req.param('id'), PersonUpdate.parse(await c.req.json()))),
+  c.json(await svc.updatePerson(viewer(c), c.req.param('id'), PersonUpdate.parse(await c.req.json()))),
 );
-app.delete('/people/:id', async (c) => {
-  await svc.archivePerson(uid(c), c.req.param('id'));
-  return c.body(null, 204);
-});
 
-app.get('/ingredients', async (c) => c.json(await svc.listIngredients(uid(c), c.req.query('q'))));
+app.get('/ingredients', async (c) => c.json(await svc.listIngredients(viewer(c), c.req.query('q'))));
 
+// The home's cookbook. owner=me, or a member's account id, for one person's recipes.
 app.get('/recipes', async (c) =>
-  c.json(await svc.searchRecipes(uid(c), { q: c.req.query('q'), tag: c.req.query('tag') })),
+  c.json(
+    await svc.searchRecipes(viewer(c), { q: c.req.query('q'), tag: c.req.query('tag'), owner: c.req.query('owner') }),
+  ),
 );
-app.post('/recipes', async (c) => c.json(await svc.createRecipe(uid(c), RecipeCreate.parse(await c.req.json())), 201));
-app.get('/recipes/:id', async (c) => c.json(await svc.getRecipe(uid(c), c.req.param('id'))));
+app.post('/recipes', async (c) =>
+  c.json(await svc.createRecipe(viewer(c), RecipeCreate.parse(await c.req.json())), 201),
+);
+app.get('/recipes/:id', async (c) => c.json(await svc.getRecipe(viewer(c), c.req.param('id'))));
 app.patch('/recipes/:id', async (c) =>
-  c.json(await svc.updateRecipe(uid(c), c.req.param('id'), RecipeUpdate.parse(await c.req.json()))),
+  c.json(await svc.updateRecipe(viewer(c), c.req.param('id'), RecipeUpdate.parse(await c.req.json()))),
 );
 app.delete('/recipes/:id', async (c) => {
-  await svc.archiveRecipe(uid(c), c.req.param('id'));
+  await svc.archiveRecipe(viewer(c), c.req.param('id'));
   return c.body(null, 204);
 });
 app.post('/recipes/:id/versions', async (c) =>
-  c.json(await svc.createVersion(uid(c), c.req.param('id'), VersionInput.parse(await c.req.json())), 201),
+  c.json(await svc.createVersion(viewer(c), c.req.param('id'), VersionInput.parse(await c.req.json())), 201),
 );
 app.patch('/versions/:id', async (c) =>
-  c.json(await svc.updateVersion(uid(c), c.req.param('id'), VersionInput.partial().parse(await c.req.json()))),
+  c.json(await svc.updateVersion(viewer(c), c.req.param('id'), VersionInput.partial().parse(await c.req.json()))),
 );
 app.delete('/versions/:id', async (c) => {
-  await svc.deleteVersion(uid(c), c.req.param('id'));
+  await svc.deleteVersion(viewer(c), c.req.param('id'));
   return c.body(null, 204);
 });
 
 app.get('/slot-targets', async (c) =>
-  c.json(await svc.slotTargets(uid(c), Slot.parse(c.req.query('slot')), ids(c.req.query('person_ids')))),
+  c.json(await svc.slotTargets(viewer(c), Slot.parse(c.req.query('slot')), ids(c.req.query('person_ids')))),
 );
 
 app.get('/plan', async (c) => {
   const { start, end } = DateRange.parse(c.req.query());
-  return c.json(await svc.getPlan(uid(c), start, end));
+  return c.json(await svc.getPlan(viewer(c), start, end));
 });
 
-app.post('/services', async (c) => c.json(await svc.planService(uid(c), ServiceCreate.parse(await c.req.json())), 201));
-app.get('/services/:id', async (c) => c.json(await svc.getService(uid(c), c.req.param('id'))));
+app.post('/services', async (c) =>
+  c.json(await svc.planService(viewer(c), ServiceCreate.parse(await c.req.json())), 201),
+);
+app.get('/services/:id', async (c) => c.json(await svc.getService(viewer(c), c.req.param('id'))));
 app.patch('/services/:id', async (c) =>
-  c.json(await svc.updateService(uid(c), c.req.param('id'), ServiceUpdate.parse(await c.req.json()))),
+  c.json(await svc.updateService(viewer(c), c.req.param('id'), ServiceUpdate.parse(await c.req.json()))),
 );
 app.delete('/services/:id', async (c) => {
-  await svc.deleteService(uid(c), c.req.param('id'));
+  await svc.deleteService(viewer(c), c.req.param('id'));
   return c.body(null, 204);
 });
 app.post('/services/:id/portions', async (c) =>
   c.json(
     await svc.addPortions(
-      uid(c),
+      viewer(c),
       c.req.param('id'),
       z
         .array(PortionInput)
@@ -154,12 +166,12 @@ app.post('/services/:id/portions', async (c) =>
   ),
 );
 app.patch('/portions/:id', async (c) =>
-  c.json(await svc.updatePortion(uid(c), c.req.param('id'), PortionUpdate.parse(await c.req.json()))),
+  c.json(await svc.updatePortion(viewer(c), c.req.param('id'), PortionUpdate.parse(await c.req.json()))),
 );
-app.delete('/portions/:id', async (c) => c.json({ service: await svc.removePortion(uid(c), c.req.param('id')) }));
+app.delete('/portions/:id', async (c) => c.json({ service: await svc.removePortion(viewer(c), c.req.param('id')) }));
 
 app.get('/shopping', async (c) => {
   const versionIds = ids(c.req.query('version_ids'));
-  if (versionIds) return c.json(await svc.shoppingList(uid(c), { version_ids: versionIds }));
-  return c.json(await svc.shoppingList(uid(c), DateRange.parse(c.req.query())));
+  if (versionIds) return c.json(await svc.shoppingList(viewer(c), { version_ids: versionIds }));
+  return c.json(await svc.shoppingList(viewer(c), DateRange.parse(c.req.query())));
 });

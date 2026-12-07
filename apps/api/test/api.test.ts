@@ -509,7 +509,13 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
     .set({ expires_at: new Date(Date.now() - 1000) })
     .where('code', '=', late.code)
     .execute();
-  await callAs(await signUp('Cy'), 'POST', '/home/join', { code: late.code }, 400);
+  const cy = await signUp('Cy');
+  await callAs(cy, 'POST', '/home/join', { code: late.code }, 400);
+  // An invite to a home everyone has since left doesn't reopen it.
+  const dee = await signUp('Dee');
+  const deeInvite = await callAs<HomeInvite>(dee, 'POST', '/home/invites', undefined, 201);
+  await join(dee, cy);
+  await callAs(await signUp('Eve'), 'POST', '/home/join', { code: deeInvite.code }, 400);
 
   // Each cookbook stays its owner's. Their onions are separate catalogue rows.
   const recipe = (title: string, onion: string) => ({
@@ -623,6 +629,12 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
     [['onion', [{ quantity: 2, unit: null }]]],
   );
 
+  // Bo also has tomorrow's lunch from yesterday's dal: leftovers, already cooked.
+  const leftover = await callAs<Service>(ana, 'POST', `/services/${pastDal.id}/portions`, [
+    { person_id: both[1]!.id, date: tomorrow, slot: 'lunch' },
+  ]);
+  const anaShare = leftover.portions.find((p) => p.person_id === both[0]!.id)!.share;
+
   // Bo leaves. Ana keeps the past, including Bo's meal; from today, Bo's dal and Bo's portions go.
   const left = await callAs<Me['home']>(bo, 'POST', '/home/leave');
   assert.deepEqual(
@@ -645,7 +657,10 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
       [['Ana', ['Onion soup']]],
     ],
   );
-  await callAs(ana, 'GET', `/services/${pastDal.id}`);
+  // Bo's lunch from the cooked dal becomes an unassigned leftover, so what Ana ate is unchanged.
+  const kept = await callAs<Service>(ana, 'GET', `/services/${pastDal.id}`);
+  assert.equal(kept.portions.find((p) => p.person_id === both[0]!.id)!.share, anaShare);
+  assert.equal(kept.portions.filter((p) => p.person_id === null).length, 1);
   await callAs(ana, 'GET', `/services/${futureDal.id}`, undefined, 404);
   assert.equal((await callAs<Service>(ana, 'GET', `/services/${futureSoup.id}`)).portions.length, 1);
   // Bo starts with an empty plan and keeps their recipes, but can't delete one Ana's past plan uses.

@@ -50,6 +50,7 @@ try {
         'In a shared home, the planned cooks stay with the others, and the account moves to a home of its own.',
       );
     }
+    console.log('Meals cooked from its recipes go too, in any home that planned them.');
     console.log('The account, its profile, its sign-in and its agent tokens stay.');
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     const answer = await prompt.question('Type "nuke" to go ahead: ');

@@ -1122,6 +1122,13 @@ export async function joinHome(viewer: Viewer, code: string): Promise<Home> {
       throw new InvalidError("That invite code doesn't work. It may have expired or been used: ask for a new one.");
     }
     if (invite.household_id === viewer.householdId) throw new InvalidError("You're already in this home.");
+    // A home everyone has left keeps its plan unseen; an old invite mustn't reopen it.
+    const member = await trx
+      .selectFrom('users')
+      .select('id')
+      .where('household_id', '=', invite.household_id)
+      .executeTakeFirst();
+    if (!member) throw new InvalidError('Nobody lives in that home any more: ask for a new invite.');
     await trx
       .updateTable('invites')
       .set({ used_by: viewer.id, used_at: new Date() })
@@ -1153,6 +1160,10 @@ export async function leaveHome(viewer: Viewer): Promise<Home> {
  * account's recipes and its own past portions. From today on, it loses the account's portions and
  * anything cooked from the account's recipes, which it could no longer see. A home nobody is left
  * in keeps its plan, unseen.
+ *
+ * Shares are worked out from all of a service's portions, so removing one changes what the others
+ * got. For a dish cooked before today, the account's later portions become unassigned leftovers
+ * instead, so what people already ate stays as it was.
  */
 async function moveHome(trx: Transaction<DB>, viewer: Viewer, householdId: string) {
   const old = viewer.householdId;
@@ -1160,11 +1171,14 @@ async function moveHome(trx: Transaction<DB>, viewer: Viewer, householdId: strin
     DELETE FROM services s USING recipe_versions v, recipes r
     WHERE s.version_id = v.id AND v.recipe_id = r.id
       AND s.household_id = ${old} AND r.user_id = ${viewer.id} AND s.cook_date >= current_date`.execute(trx);
-  await sql`
-    DELETE FROM portions p USING services s
-    WHERE p.service_id = s.id AND s.household_id = ${old}
+  const theirs = sql`
+    p.service_id = s.id AND s.household_id = ${old}
       AND p.person_id IN (SELECT id FROM people WHERE user_id = ${viewer.id})
-      AND coalesce(p.date, s.cook_date) >= current_date`.execute(trx);
+      AND coalesce(p.date, s.cook_date) >= current_date`;
+  await sql`DELETE FROM portions p USING services s WHERE ${theirs} AND s.cook_date >= current_date`.execute(trx);
+  await sql`
+    UPDATE portions p SET person_id = NULL FROM services s
+    WHERE ${theirs} AND s.cook_date < current_date`.execute(trx);
   // A service with no portions left has nobody to cook for.
   await sql`
     DELETE FROM services s

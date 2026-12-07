@@ -45,8 +45,8 @@ Home ─┬─ Meal plan ── Recipe ── Cook mode ── Dish-up
 - **Cookbook** lists recipes with search and meal-type filters: breakfast, lunch, dinner and treats. A treat is something sweet, like a weekend bake. Agents write the recipes; the app only reads them.
 - **Cook mode** shows one step at a time with that step's ingredients and a timer. Finishing a planned meal leads to **Dish-up**, which turns the cooked weight into grams per plate.
 - **Shopping list** is the week's ingredients by aisle. Ticked items move to Ready at the bottom; ticks are kept on the phone.
-- **People** holds each person's targets.
-- **Account** shows who's signed in and holds the settings, sign out and account deletion. Long-press your account ID to show Agent access, which makes a personal token for testing. Shared homes are mocked there for now.
+- **People** holds everyone's profile in your home. You can change only your own targets.
+- **Account** shows who's signed in and holds the settings, sign out and account deletion. Long-press your account ID to show Agent access, which makes a personal token for testing. Its home section is still a mock (see Shared homes).
 
 The app follows the system's light or dark appearance unless you pin one, and offers five colour palettes, under Account → Colour and mode.
 
@@ -85,15 +85,19 @@ The API accepts a Clerk OAuth token only on `/mcp`, and only if its audience is 
 
 Personal tokens are for Claude Code, scripts and `pnpm smoke:mcp`; connectors use OAuth and the app signs in with Apple or Google. Create a token for your account in the app: long-press your account ID on Account to show Agent access. From the command line, `pnpm account:create "Token name" <userId>` adds a token to an existing account, and `pnpm account:create "Your name"` makes a new account and prints its first token once. That new account has no Apple or Google login, so the app can't open it, and what an agent adds there won't show in the app. Only the token's SHA-256 hash is stored.
 
+## Shared homes
+
+Every account gets a profile and a home of one at sign-up. A home's members share one meal plan and shopping list, and see each other's recipes and profiles, but each changes only their own. `POST /home/invites` makes a code that works once, for 7 days. `POST /home/join` with that code moves you into the home: your recipes and profile come with you, and your old plan stays behind. `POST /home/leave` gives you a home of your own again. The home you leave keeps its past, but loses your meals from today on and anything planned from your recipes. The app's screens for this are still mocks.
+
 ## Seed or empty an account
 
 ```bash
-pnpm account:list            # every account: its id, its login and how much it holds
-pnpm seed <userId>           # the demo data: two people, nine recipes and this week's plan
+pnpm account:list            # every account: its id, its login, its home and how much it holds
+pnpm seed <userId>           # the demo data: a home with a sample account, Jess, ten recipes and this week's plan
 pnpm account:nuke <userId>   # deletes all of an account's data, after you type "nuke"
 ```
 
-Seeding only fills an empty account, so nuke first to start again. Nuking keeps the account itself, so your Apple or Google sign-in and agent tokens still work afterwards.
+Seeding only fills an empty account in a home of its own, so nuke first to start again. Nuking keeps the account itself and its profile, so your Apple or Google sign-in and agent tokens still work afterwards. In a shared home, nuking moves the account to a home of its own and leaves the others their plan.
 
 These use the local database. The `prod:` versions do the same to the production database:
 

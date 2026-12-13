@@ -18,7 +18,7 @@ const FRACTIONS: [number, string][] = [
 const TOLERANCE = 0.004;
 
 // Metric weights and volumes are measured on a scale or jug, so they keep their decimals.
-const DECIMAL_UNITS = new Set(['g', 'kg', 'mg', 'ml', 'l']);
+const DECIMAL_UNITS = new Set(['g', 'gram', 'kg', 'mg', 'ml', 'l', 'litre']);
 
 /**
  * A quantity as a cook reads it: fractions for spoons, cups and counts ("⅛", "1½", "¾"),
@@ -30,8 +30,6 @@ export function quantityText(quantity: number, unit: string | null): string {
   if (u && DECIMAL_UNITS.has(u)) return String(quantity);
   const whole = Math.floor(quantity);
   const rest = quantity - whole;
-  if (rest < TOLERANCE) return String(whole);
-  if (1 - rest < TOLERANCE) return String(whole + 1);
   const glyph = FRACTIONS.find(([f]) => Math.abs(rest - f) < TOLERANCE)?.[1];
   if (!glyph) return String(Math.round(quantity * 100) / 100);
   return whole ? `${whole}${glyph}` : glyph;
@@ -45,13 +43,17 @@ const IRREGULAR: Record<string, string> = {
   tomato: 'tomatoes',
 };
 
-/** The plural of a name's last word: "egg" → "eggs", "dried red chilli" → "dried red chillies". */
+/**
+ * The plural of a name's last word: "egg" → "eggs", "dried red chilli" → "dried red chillies".
+ * A word already ending in a single s is taken as plural and left alone ("chicken breasts").
+ */
 export function pluralise(name: string): string {
   const [, head = '', word = ''] = /^(.*?)(\p{L}+)$/u.exec(name) ?? [];
   if (!word) return name;
   const lower = word.toLowerCase();
   let plural: string;
   if (IRREGULAR[lower]) plural = IRREGULAR[lower];
+  else if (/[^s]s$/.test(lower)) plural = word;
   else if (/[^aeiou]y$/.test(lower)) plural = `${word.slice(0, -1)}ies`;
   else if (/(s|x|z|ch|sh)$/.test(lower)) plural = `${word}es`;
   else plural = `${word}s`;

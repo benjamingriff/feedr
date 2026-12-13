@@ -115,7 +115,9 @@ Supporting rules:
   - Leave out the note if it's empty.
   - The meta row shows servings, prep, cook, and kcal per serving.
 - **Ingredients.** Group them by `section`. The quantity is
-  `quantity + unit` at API precision, falling back to `raw_text`. The prep line is
+  `quantity + unit`, falling back to `raw_text`. Spoons, cups and counts show fractions
+  ("1½ tsp"), or two decimal places when there's no simple fraction; metric units show the
+  number as given. The prep line is
   `preparation`, and "Optional" is a tag.
 - **Method.**
   - Show the steps with their timer chips.

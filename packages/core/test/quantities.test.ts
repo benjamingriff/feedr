@@ -20,6 +20,7 @@ test('spoons and counts read as fractions, metric as numbers', () => {
   assert.equal(read(0.5, 'kg'), '0.5');
   assert.equal(read(12.5, 'ml'), '12.5');
   assert.equal(read(1.5, 'litres'), '1.5');
+  assert.equal(read(1.5, 'litre'), '1.5');
 });
 
 test('names are pluralised by their last word', () => {
@@ -32,6 +33,9 @@ test('names are pluralised by their last word', () => {
   assert.equal(pluralise('box'), 'boxes');
   assert.equal(pluralise('cherry'), 'cherries');
   assert.equal(pluralise('turkey'), 'turkeys');
+  assert.equal(pluralise('glass'), 'glasses');
+  // Names stored plural stay as they are.
+  assert.equal(pluralise('chicken breasts'), 'chicken breasts');
 });
 
 test('only a unitless count of more than one is plural', () => {

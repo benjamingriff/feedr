@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import type { Me, Person, Recipe, RecipeSummary, Service, ShoppingList } from '@feedr/core';
+import type { Person, Recipe, RecipeSummary, Service, ShoppingList } from '@feedr/core';
 import { addDays, monday, shortDate, today, weekRange } from '../dates';
 import { joinNames, minutes, num, totalMinutes } from '../format';
 import { eaterLine, tonight, useWeek, type Dish } from '../plan';
@@ -17,7 +17,7 @@ import {
   TopBar,
 } from '../primitives';
 import { useApiQuery } from '../store';
-import { useTicks } from '../ticks';
+import { tickKey, useTicks } from '../ticks';
 
 /** Tonight's dinner, with a button straight into cook mode for the version that was planned. */
 function Tonight({ dish, solo }: { dish: Dish; solo: boolean }) {
@@ -96,13 +96,12 @@ export default function Home() {
   const recipes = useApiQuery<RecipeSummary[]>(['recipes', ''], '/recipes');
   const shopping = useApiQuery<ShoppingList>(['shopping', start], `/shopping?start=${start}&end=${addDays(start, 6)}`);
   const people = useApiQuery<Person[]>(['people'], '/people');
-  const me = useApiQuery<Me>(['me'], '/me');
-  const { ticked } = useTicks(start);
+  const { me, ticked } = useTicks(start);
   const queries = [plan, recipes, shopping, people, me];
 
   const dish = week && tonight(week, date);
   const items = shopping.data?.items;
-  const tickedCount = items?.filter((i) => ticked.includes(i.ingredient_id)).length;
+  const tickedCount = items?.filter((i) => ticked.includes(tickKey(i))).length;
   const left = week?.mealsLeft;
 
   return (
@@ -137,7 +136,7 @@ export default function Home() {
         <IndexRow
           number="04"
           title="People"
-          subline={people.data ? joinNames(people.data.map((p) => p.name)) || 'Add who you cook for' : ' '}
+          subline={people.data ? joinNames(people.data.map((p) => p.name)) : ' '}
           onPress={() => router.push('/people')}
         />
         <IndexRow

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_DAILY_KCAL, DEFAULT_SLOT_SPLIT, SLOTS, type Person, type Slot } from '@feedr/core';
+import { DEFAULT_DAILY_KCAL, SLOTS, type Person, type Slot } from '@feedr/core';
 import { capitalise } from '../../format';
 import {
   BackLink,
@@ -14,9 +14,8 @@ import {
   QueryState,
   Screen,
   SectionHeader,
-  TextAction,
+  StateLine,
   TopBar,
-  confirmAction,
 } from '../../primitives';
 import { useApiQuery, useStore } from '../../store';
 
@@ -28,14 +27,14 @@ function optionalNumber(text: string, what: string) {
   return n;
 }
 
-function PersonForm({ person }: { person?: Person }) {
+function PersonForm({ person }: { person: Person }) {
   const { api } = useStore();
   const client = useQueryClient();
-  const [name, setName] = useState(person?.name ?? '');
-  const [weight, setWeight] = useState(person?.weight_kg?.toString() ?? '');
-  const [kcal, setKcal] = useState(person ? (person.daily_kcal?.toString() ?? '') : '2000');
-  const [protein, setProtein] = useState(person?.daily_protein_g?.toString() ?? '');
-  const split = person?.slot_split ?? DEFAULT_SLOT_SPLIT;
+  const [name, setName] = useState(person.name);
+  const [weight, setWeight] = useState(person.weight_kg?.toString() ?? '');
+  const [kcal, setKcal] = useState(person.daily_kcal?.toString() ?? '');
+  const [protein, setProtein] = useState(person.daily_protein_g?.toString() ?? '');
+  const split = person.slot_split;
   // The split is edited as percentages and stored as fractions. toFixed drops float noise
   // (30.000000000000004) without rounding a stored 1/3 away from adding up to 100.
   const [initialPercent] = useState(
@@ -44,7 +43,7 @@ function PersonForm({ person }: { person?: Person }) {
   );
   const [percent, setPercent] = useState(initialPercent);
   // An agent can store a split that doesn't add up to 100%; editing only the name mustn't trip over it.
-  const splitEdited = !person || SLOTS.some((slot) => percent[slot] !== initialPercent[slot]);
+  const splitEdited = SLOTS.some((slot) => percent[slot] !== initialPercent[slot]);
   const total = SLOTS.reduce((sum, slot) => sum + Number(percent[slot]), 0);
 
   const done = async () => {
@@ -65,7 +64,7 @@ function PersonForm({ person }: { person?: Person }) {
       )
         throw new Error(`The slot split must add up to 100%. It adds up to ${Number.isFinite(total) ? total : '?'}%.`);
       return api<Person>(
-        person ? `/people/${person.id}` : '/people',
+        `/people/${person.id}`,
         {
           name: name.trim(),
           weight_kg: optionalNumber(weight, 'Weight') || null,
@@ -75,20 +74,14 @@ function PersonForm({ person }: { person?: Person }) {
             slot_split: Object.fromEntries(SLOTS.map((slot) => [slot, Number(percent[slot]) / 100])),
           }),
         },
-        person ? 'PATCH' : 'POST',
+        'PATCH',
       );
     },
     onSuccess: done,
   });
-  const remove = useMutation({
-    mutationFn: () => api<void>(`/people/${person!.id}`, undefined, 'DELETE'),
-    onSuccess: done,
-  });
-  const busy = save.isPending || remove.isPending;
-
   return (
     <>
-      <PageHead title={person ? person.name : 'Add person'} lede="Daily targets size each portion." />
+      <PageHead title={person.name} lede="Daily targets size each portion." />
       <Gutter>
         <Field label="Name" value={name} onChangeText={setName} autoCapitalize="words" style={{ paddingTop: 0 }} />
         <Field
@@ -131,49 +124,30 @@ function PersonForm({ person }: { person?: Person }) {
             ))}
           </View>
         </View>
-        <ErrorLine error={save.error ?? remove.error} />
+        <ErrorLine error={save.error} />
         <PrimaryButton
           label={save.isPending ? 'Saving…' : 'Save'}
-          disabled={busy}
+          disabled={save.isPending}
           onPress={() => save.mutate()}
           style={{ marginTop: 28 }}
         />
-        {person && (
-          <TextAction
-            label="Delete"
-            disabled={busy}
-            style={{ marginTop: 20 }}
-            onPress={() =>
-              confirmAction(
-                `Delete ${person.name}?`,
-                "They'll no longer appear on the plan. Meals already planned keep their portions.",
-                'Delete',
-                () => remove.mutate(),
-              )
-            }
-          />
-        )}
       </Gutter>
     </>
   );
 }
 
-/** Add or edit a person. The id "new" adds one. */
+/** A link to another member must never open an editor. */
 export default function PersonScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { connection } = useStore();
   const query = useApiQuery<Person[]>(['people'], '/people');
-  const person = query.data?.find((p) => p.id === id);
+  const person = query.data?.find((p) => p.id === id && p.user_id === connection?.userId);
   return (
     <Screen>
       <TopBar left={<BackLink label="People" fallback="/people" />} />
-      {id === 'new' ? (
-        <PersonForm />
-      ) : (
-        <>
-          <QueryState query={query} />
-          {person && <PersonForm key={person.id} person={person} />}
-        </>
-      )}
+      <QueryState query={query} />
+      {person && <PersonForm key={person.id} person={person} />}
+      {query.data && !person && <StateLine text="You can only edit your own profile." />}
     </Screen>
   );
 }

@@ -28,7 +28,7 @@ Home ─┬─ Meal plan ─┬─ Recipe ─┬─ Cook mode ── Dish-up
       ├─ Shopping list
       ├─ People ───── Person
       └─ Account ─┬─ Appearance
-                  ├─ Invite to your home
+                  ├─ Invite, join or leave a home
                   └─ Delete account
 ```
 
@@ -36,15 +36,17 @@ Home ─┬─ Meal plan ─┬─ Recipe ─┬─ Cook mode ── Dish-up
 |---|---|
 | `/` | Home: tonight's dinner, with a button straight into cook mode, and the index. |
 | `/plan` | Meal plan: seven days, who eats what, and the week switcher. It opens on today. |
-| `/cookbook` | Cookbook: search and meal-type filters. With `date` and `slot` it is in pick mode, and tapping a recipe plans it for everyone at that meal. |
+| `/cookbook` | Cookbook: search, owner and meal-type filters. With `date` and `slot` it is in pick mode, and tapping a recipe plans it for everyone at that meal. |
 | `/recipe/[id]` | Recipe: the default version, or the planned one when opened with `serviceId`. |
 | `/cook/[versionId]` | Cook mode, a full-screen modal: one step at a time, its ingredients and a timer. Takes `recipeId` and an optional `serviceId`. |
 | `/service/[id]` | Dish-up: the cooked weight and the grams for each plate. |
 | `/shopping` | Shopping list for the week in `week` (its Monday), or this week. |
-| `/people`, `/people/[id]` | People; the person form (`new` adds one). |
-| `/account` | Account: profile, your home, settings, sign out and delete. Long-press the account ID for agent tokens. Households, the cooking and reminder settings, export and delete are mocks for now. |
+| `/people`, `/people/[id]` | Everyone in the home and an editor for your own profile. |
+| `/account` | Account: profile, your home, settings, sign out and delete. Long-press the account ID for agent tokens. The cooking and reminder settings, export and delete are mocks for now. |
 | `/appearance` | Colour palette and light or dark mode, opened from Account. |
-| `/account/invite`, `/account/delete` | Invite someone to your home (a mock); confirm deleting the account. |
+| `/account/invite` | Share a single-use code and a `feedr://account/join?code=…` link. Each new code is independent. |
+| `/account/join`, `/account/leave` | Preview what moves and confirm the change. |
+| `/account/delete` | Preview deleting the account (a mock). |
 
 Sign in (`src/connect.tsx`) isn't a route. The root layout shows it until there is a signed-in account.
 
@@ -64,7 +66,7 @@ Sign in (`src/connect.tsx`) isn't a route. The root layout shows it until there 
 - **Versions.** The cookbook and pick mode use the default version: the newest adapted one, or the original. A recipe with several versions has a text action that cycles through them.
 - **Ingredient terms.** Steps mark the ingredients they are linked to. A step with no links falls back to matching ingredient names in its text.
 - **Timers** run only while cook mode is open. Each step keeps its own, so going back to a step shows its countdown. There is no background alarm.
-- **Storage.** The signed-in account id is kept in SecureStore on iOS and in AsyncStorage on web; the session itself is Clerk's. Shopping ticks are kept in AsyncStorage per API, account and week. Signing out clears the account, the session and the query cache, and leaves the ticks.
+- **Storage.** The signed-in account id is kept in SecureStore on iOS and in AsyncStorage on web; the session itself is Clerk's. Shopping ticks are kept by ingredient name in AsyncStorage per API, account, home and week. Members share the list, while ticks stay on this device. Signing out clears the account, the session and the query cache, and leaves the ticks.
 - **Fonts.** Hanken Grotesk and Geist Mono are loaded from `@expo-google-fonts` before the splash screen hides, with Google Sans Medium for the Google button only. Underline offsets only apply on web, because React Native can't move an underline on iOS.
 - **Clerk.** Apple and Google sign-in through `useSSO` (a browser flow, so it works in Expo Go), set up by `scripts/setup.sh` (keys in `.env.local`, see `.env.example`). The wizard allowlists the Expo Go redirect `exp://<LAN IP>:8081/--/sso-callback` in Clerk. Without a publishable key or `EXPO_PUBLIC_API_URL` the Sign in screen says sign-in isn't available. Personal tokens are for agents only; the app doesn't sign in with them. Native Clerk client sync is off because the app uses no Clerk native components.
 - **Sign-in buttons.** feedr offers Sign in with Apple alongside Google to meet the App Store's login rule (guideline 4.8), and both companies set rules for custom buttons. "Continue with Apple" and "Continue with Google" follow them: logos from Apple's and Google's own kits (`assets/sign-in`), the brands' fixed colours and fonts, an Apple title at 43% of the 44 height, and the same size and weight for both. They are the one place the app's tokens and type roles don't apply; the comment on `BrandButton` lists each rule.

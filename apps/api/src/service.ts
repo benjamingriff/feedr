@@ -14,6 +14,7 @@ import {
   slotTarget,
   type Home,
   type HomeInvite,
+  type HomePreview,
   type IngredientLine,
   type NutritionInput,
   type NutritionTotals,
@@ -1088,11 +1089,17 @@ export async function getHome(viewer: Viewer, trx: Db = db): Promise<Home> {
   const members = await trx
     .selectFrom('users as u')
     .innerJoin('people as p', (join) => join.onRef('p.user_id', '=', 'u.id').on('p.archived_at', 'is', null))
+    .innerJoin('households as h', 'h.id', 'u.household_id')
     .select(['u.id', 'p.name', 'p.id as person_id'])
+    // The original member started the home. Anyone who joined (or rejoined) used an invite.
+    .select(
+      sql<Date>`coalesce((select max(used_at) from invites
+      where household_id = h.id and used_by = u.id), h.created_at)`.as('joined_at'),
+    )
     .where('u.household_id', '=', viewer.householdId)
     .orderBy('u.created_at')
     .execute();
-  return { id: viewer.householdId, members };
+  return { id: viewer.householdId, members: members.map((m) => ({ ...m, joined_at: m.joined_at.toISOString() })) };
 }
 
 // No 0/O or 1/I/L, so a code read aloud or typed from a message comes out right.
@@ -1110,29 +1117,39 @@ export async function createInvite(viewer: Viewer): Promise<HomeInvite> {
   return { code, expires_at: expires.toISOString() };
 }
 
+/** Check again under a row lock when redeeming. Preview never reserves or spends a code. */
+async function checkInvite(viewer: Viewer, code: string, trx?: Transaction<DB>) {
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const query = (trx ?? db).selectFrom('invites').selectAll().where('code', '=', clean);
+  const invite = await (trx ? query.forUpdate() : query).executeTakeFirst();
+  if (!invite || invite.used_at || invite.expires_at < new Date()) {
+    throw new InvalidError("That invite code doesn't work. It may have expired or been used. Ask for a new one.");
+  }
+  if (invite.household_id === viewer.householdId) throw new InvalidError("You're already in this home.");
+  const { members } = await getHome({ ...viewer, householdId: invite.household_id }, trx);
+  const host = members.find((m) => m.id === invite.created_by) ?? members[0];
+  if (!host) throw new InvalidError('Nobody lives in that home any more. Ask for a new invite.');
+  return { invite, host: host.name };
+}
+
+/** Only the host's display name crosses homes. Both counts describe the caller's current data. */
+export async function previewHome(viewer: Viewer, code: string | null): Promise<HomePreview> {
+  const host = code === null ? null : (await checkInvite(viewer, code)).host;
+  const { recipes, services } = await accountDataCounts(viewer.id);
+  return { host, recipes, services };
+}
+
 /**
  * Moves the viewer into the home an invite is for. Their recipes and profile come with them, and
  * they start on that home's plan; the home they leave keeps its own (see moveHome).
  */
 export async function joinHome(viewer: Viewer, code: string): Promise<Home> {
-  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return db.transaction().execute(async (trx) => {
-    const invite = await trx.selectFrom('invites').selectAll().where('code', '=', clean).forUpdate().executeTakeFirst();
-    if (!invite || invite.used_at || invite.expires_at < new Date()) {
-      throw new InvalidError("That invite code doesn't work. It may have expired or been used: ask for a new one.");
-    }
-    if (invite.household_id === viewer.householdId) throw new InvalidError("You're already in this home.");
-    // A home everyone has left keeps its plan unseen; an old invite mustn't reopen it.
-    const member = await trx
-      .selectFrom('users')
-      .select('id')
-      .where('household_id', '=', invite.household_id)
-      .executeTakeFirst();
-    if (!member) throw new InvalidError('Nobody lives in that home any more: ask for a new invite.');
+    const { invite } = await checkInvite(viewer, code, trx);
     await trx
       .updateTable('invites')
       .set({ used_by: viewer.id, used_at: new Date() })
-      .where('code', '=', clean)
+      .where('code', '=', invite.code)
       .execute();
     await moveHome(trx, viewer, invite.household_id);
     return getHome({ id: viewer.id, householdId: invite.household_id }, trx);

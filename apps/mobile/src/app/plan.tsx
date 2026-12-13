@@ -179,13 +179,11 @@ export default function PlanScreen() {
     weeksAway === 0 ? 'This week' : weeksAway === 1 ? 'Next week' : weeksAway === -1 ? 'Last week' : weekRange(start);
   const solo = (week?.people.length ?? 0) < 2;
   const left = week?.mealsLeft ?? 0;
-  const subtitle = !week
+  const subtitle = !week?.people.length
     ? undefined
-    : !week.people.length
-      ? 'Add a person to start planning.'
-      : `${left ? `${left} ${left === 1 ? 'meal' : 'meals'} left to plan` : 'Every meal is planned'} · ${
-          solo ? `${num(week.people[0]?.targetKcal)} kcal a day` : `for ${joinNames(week.people.map((p) => p.name))}`
-        }`;
+    : `${left ? `${left} ${left === 1 ? 'meal' : 'meals'} left to plan` : 'Every meal is planned'} · ${
+        solo ? `${num(week.people[0]?.targetKcal)} kcal a day` : `for ${joinNames(week.people.map((p) => p.name))}`
+      }`;
 
   return (
     <Screen scrollRef={scroll} refreshing={query.isRefetching} onRefresh={() => void query.refetch()}>

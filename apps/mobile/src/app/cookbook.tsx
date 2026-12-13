@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { defaultVersion, type Person, type RecipeSummary, type Service, type Slot } from '@feedr/core';
@@ -43,29 +43,40 @@ function rowMeta(recipe: RecipeSummary) {
     .join(' · ');
 }
 
-function FilterTabs({ recipes, tab, onChange }: { recipes: RecipeSummary[]; tab: Tab; onChange: (tab: Tab) => void }) {
+function FilterTabs<T extends string>({
+  items,
+  tab,
+  onChange,
+  owners = false,
+}: {
+  items: { id: T; label: string; count: number }[];
+  tab: T;
+  onChange: (tab: T) => void;
+  owners?: boolean;
+}) {
   const colors = useColors();
   return (
-    <View
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
       accessibilityRole="tablist"
-      style={{
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        justifyContent: 'space-between',
-        borderBottomWidth: 1,
-        borderBottomColor: colors.line,
+      accessibilityLabel={owners ? 'Recipe owner' : 'Meal type'}
+      style={{ borderBottomWidth: 1, borderBottomColor: colors.line }}
+      contentContainerStyle={{
+        flexGrow: 1,
+        gap: owners ? 22 : 12,
+        justifyContent: owners ? 'flex-start' : 'space-between',
       }}
     >
-      {TABS.map((t) => {
-        const active = t === tab;
-        const count = t === 'all' ? recipes.length : recipes.filter((r) => hasTag(r, t)).length;
+      {items.map(({ id, label, count }) => {
+        const active = id === tab;
         return (
           <Pressable
-            key={t}
+            key={id}
             accessibilityRole="tab"
             aria-selected={active}
             hitSlop={6}
-            onPress={() => onChange(t)}
+            onPress={() => onChange(id)}
             style={
               active
                 ? { paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: colors.accent }
@@ -73,12 +84,12 @@ function FilterTabs({ recipes, tab, onChange }: { recipes: RecipeSummary[]; tab:
             }
           >
             <Text variant="label" color={active ? 'ink' : 'ink3'} style={active && { fontFamily: mono[500] }}>
-              {t} {count}
+              {label} {count}
             </Text>
           </Pressable>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -90,7 +101,7 @@ export default function Cookbook() {
   const { date, slot } = useLocalSearchParams<{ date?: string; slot?: Slot }>();
   const picking = !!date && !!slot;
   const colors = useColors();
-  const { api } = useStore();
+  const { api, connection } = useStore();
   const client = useQueryClient();
 
   const [search, setSearch] = useState('');
@@ -104,14 +115,33 @@ export default function Cookbook() {
   const query = useApiQuery<RecipeSummary[]>(['recipes', q], `/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`, {
     keepPrevious: true,
   });
-  const people = useApiQuery<Person[]>(['people'], '/people', { enabled: picking });
+  const people = useApiQuery<Person[]>(['people'], '/people');
+  const [owner, setOwner] = useState('all');
   const recipes = query.data ?? [];
-  const shown = tab === 'all' ? recipes : recipes.filter((r) => hasTag(r, tab));
+  const members = (people.data ?? []).filter((p) => p.user_id !== connection?.userId);
+  const owners = [
+    { id: 'all', label: 'All', count: recipes.length },
+    { id: 'mine', label: 'Mine', count: recipes.filter((r) => r.owner.id === connection?.userId).length },
+    ...members.map((p) => ({
+      id: p.user_id,
+      label: p.name,
+      count: recipes.filter((r) => r.owner.id === p.user_id).length,
+    })),
+  ];
+  const selected = owners.some((item) => item.id === owner) ? owner : 'all';
+  const ownerId = selected === 'mine' ? connection?.userId : selected;
+  const filtered = selected === 'all' ? recipes : recipes.filter((r) => r.owner.id === ownerId);
+  const shown = tab === 'all' ? filtered : filtered.filter((r) => hasTag(r, tab));
+  const meals = TABS.map((id) => ({
+    id,
+    label: { all: 'All', breakfast: 'Brk', lunch: 'Lun', dinner: 'Din', treat: 'Treat' }[id],
+    count: id === 'all' ? filtered.length : filtered.filter((r) => hasTag(r, id)).length,
+  }));
 
   const pick = useMutation({
     mutationFn: (recipe: RecipeSummary) => {
       const version = defaultVersion(recipe.versions);
-      if (!version || !people.data?.length) throw new Error('Add a person in People before planning meals.');
+      if (!version || !people.data?.length) throw new Error('Couldn’t load this meal or your home. Try again.');
       // No target_kcal: the server works each portion out from the person and slot.
       return api<Service>('/services', {
         version_id: version.id,
@@ -126,7 +156,13 @@ export default function Cookbook() {
   });
 
   return (
-    <Screen refreshing={query.isRefetching} onRefresh={() => void query.refetch()}>
+    <Screen
+      refreshing={query.isRefetching}
+      onRefresh={() => {
+        void query.refetch();
+        void people.refetch();
+      }}
+    >
       <TopBar left={<BackLink label={picking ? 'Plan' : 'Home'} fallback={picking ? '/plan' : '/'} flush />} />
       <PageHead
         compact
@@ -135,7 +171,7 @@ export default function Cookbook() {
           picking
             ? shortDate(date)
             : query.data &&
-              `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'}${q ? ` for “${q}”.` : ', kept up to date by your agent.'}`
+              `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'}${q ? ` for “${q}”.` : members.length ? ', kept up to date by your agents.' : ', kept up to date by your agent.'}`
         }
       />
       <Gutter>
@@ -152,11 +188,13 @@ export default function Cookbook() {
             style={[inputStyle, { color: colors.ink, paddingVertical: 12 }]}
           />
         </View>
-        <FilterTabs recipes={recipes} tab={tab} onChange={setTab} />
+        {members.length > 0 && <FilterTabs owners items={owners} tab={selected} onChange={setOwner} />}
+        <FilterTabs items={meals} tab={tab} onChange={setTab} />
         <ErrorLine error={pick.error} />
       </Gutter>
       <QueryState query={query} />
-      {query.data && !shown.length && <StateLine text={q ? 'No recipes match' : 'No recipes yet'} />}
+      {people.error && <QueryState query={people} />}
+      {query.data && !shown.length && <StateLine text={q || recipes.length ? 'No recipes match' : 'No recipes yet'} />}
       <Gutter>
         {shown.map((recipe) => (
           <Row
@@ -166,7 +204,7 @@ export default function Cookbook() {
             gap={12}
             rule={false}
             last
-            label={recipe.title}
+            label={`${recipe.title}, ${recipe.owner.name}`}
             role={picking ? 'button' : 'link'}
             onPress={() =>
               picking
@@ -176,7 +214,12 @@ export default function Cookbook() {
           >
             <Fill style={{ gap: 5 }}>
               <Text variant="listTitle">{recipe.title}</Text>
-              <Text variant="label">{rowMeta(recipe)}</Text>
+              <Text variant="label">
+                <Text variant="label" color={recipe.owner.id === connection?.userId ? 'ink3' : 'accent'}>
+                  {recipe.owner.name}
+                </Text>{' '}
+                · {rowMeta(recipe)}
+              </Text>
             </Fill>
             <ArrowLane small />
           </Row>

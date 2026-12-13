@@ -21,7 +21,7 @@ import {
   TopBar,
 } from '../../primitives';
 import { IngredientRow, lineAmount, prepLine, stepIngredients, stepNumber, stepPieces } from '../../recipe-parts';
-import { useApiQuery } from '../../store';
+import { useApiQuery, useStore } from '../../store';
 import { mono, sans, underline, useColors } from '../../theme';
 
 /** Ingredients grouped by section. Sections only get labels when the version uses them. */
@@ -162,6 +162,7 @@ function SourceFooter({ recipe }: { recipe: Recipe }) {
 export default function RecipeScreen() {
   const { id, serviceId } = useLocalSearchParams<{ id: string; serviceId?: string }>();
   const colors = useColors();
+  const { connection } = useStore();
   const query = useApiQuery<Recipe>(['recipe', id], `/recipes/${id}`);
   const service = useApiQuery<Service>(['service', serviceId], `/services/${serviceId}`, { enabled: !!serviceId });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -204,6 +205,11 @@ export default function RecipeScreen() {
             <Text variant="pageTitle" accessibilityRole="header">
               {recipe.title}
             </Text>
+            {recipe.owner.id !== connection?.userId && (
+              <Text variant="label" color="accent" style={{ paddingTop: 10 }}>
+                {recipe.owner.name}’s recipe
+              </Text>
+            )}
             {!!recipe.description && (
               <Text variant="body" style={{ paddingTop: 12 }}>
                 {recipe.description}

@@ -172,6 +172,15 @@ export interface HomeMember {
   /** Their profile's name. */
   name: string;
   person_id: string;
+  joined_at: string;
+}
+
+export interface HomePreview {
+  current_home_id: string;
+  /** A current member of the destination, or null when leaving for a home of your own. */
+  host: string | null;
+  recipes: number;
+  services: number;
 }
 
 /** A home: the accounts that share one meal plan and shopping list. Everyone is in exactly one. */

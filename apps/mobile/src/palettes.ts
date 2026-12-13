@@ -48,9 +48,9 @@ export const palettes = {
       accent: '#2341e0',
     }),
     dark: colors({
-      bg: '#0a0b0f',
+      bg: '#000000',
       bgRaised: '#16181e',
-      ink: '#f3f4f7',
+      ink: '#ffffff',
       ink2: '#b4b8c2',
       ink3: '#868a94',
       line: '#f3f4f71f',

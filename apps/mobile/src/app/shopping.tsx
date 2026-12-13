@@ -20,7 +20,7 @@ import {
 import { IngredientRow } from '../recipe-parts';
 import { useApiQuery } from '../store';
 import { sans, useColors } from '../theme';
-import { useTicks } from '../ticks';
+import { tickKey, useTicks } from '../ticks';
 
 /** The 20×20 box in the 32 lane: outlined, or accent with a tick. */
 function Checkbox({ ticked }: { ticked: boolean }) {
@@ -60,23 +60,23 @@ export default function Shopping() {
   const thisWeek = monday(today());
   const start = params.week ? monday(params.week) : thisWeek;
   const query = useApiQuery<ShoppingList>(['shopping', start], `/shopping?start=${start}&end=${addDays(start, 6)}`);
-  const { ticked, ready, set } = useTicks(start);
+  const { ticked, ready, set } = useTicks(start, query.data?.home_id);
 
   const items = query.data?.items ?? [];
   // The API sorts by aisle then name, so both lists keep that order.
-  const toGet = items.filter((i) => !ticked.includes(i.ingredient_id));
-  const got = items.filter((i) => ticked.includes(i.ingredient_id));
+  const toGet = items.filter((i) => !ticked.includes(tickKey(i)));
+  const got = items.filter((i) => ticked.includes(tickKey(i)));
   const aisles = [...new Set(toGet.map((i) => i.aisle))];
   // One ease as a row moves between the aisles and Ready, so you can see where it went.
-  const update = (ids: string[]) => {
+  const update = (names: string[]) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    set(ids);
+    set(names);
   };
-  const toggle = (id: string) => update(ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id]);
+  const toggle = (name: string) => update(ticked.includes(name) ? ticked.filter((t) => t !== name) : [...ticked, name]);
 
   const row = (item: ShoppingItem, isTicked: boolean, last: boolean) => (
     <IngredientRow
-      key={item.ingredient_id}
+      key={tickKey(item)}
       quantity={itemAmount(item)}
       name={capitalise(item.ingredient)}
       detail={item.recipes.join(' · ')}
@@ -84,7 +84,7 @@ export default function Shopping() {
       struck={isTicked}
       checked={isTicked}
       last={last}
-      onPress={ready ? () => toggle(item.ingredient_id) : undefined}
+      onPress={ready ? () => toggle(tickKey(item)) : undefined}
       trailing={<Checkbox ticked={isTicked} />}
     />
   );

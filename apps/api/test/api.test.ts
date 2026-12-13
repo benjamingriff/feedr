@@ -516,13 +516,24 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
   // Bo joins Ana's home. The code works however it's typed, and only once.
   const invite = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
   const typed = `${invite.code.slice(0, 4).toLowerCase()}-${invite.code.slice(4)}`;
+  // Preview names the destination without consuming the code or moving Bo.
+  assert.deepEqual(await callAs(bo, 'POST', '/home/preview', { code: typed }), {
+    current_home_id: bo.householdId,
+    host: 'Ana',
+    recipes: 0,
+    services: 0,
+  });
+  assert.equal((await callAs<Me>(bo, 'GET', '/me')).home.id, bo.householdId);
   const home = await callAs<Me['home']>(bo, 'POST', '/home/join', { code: typed });
   bo.householdId = ana.householdId;
   assert.deepEqual(
     home.members.map((m) => m.name),
     ['Ana', 'Bo'],
   );
+  assert.ok(home.members.find((m) => m.id === bo.id)?.joined_at);
   await callAs(bo, 'POST', '/home/join', { code: invite.code }, 400);
+  const cy = await signUp('Cy');
+  await callAs(cy, 'POST', '/home/preview', { code: invite.code }, 400);
   const own = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
   await callAs(ana, 'POST', '/home/join', { code: own.code }, 400);
   const late = await callAs<HomeInvite>(ana, 'POST', '/home/invites', undefined, 201);
@@ -531,7 +542,7 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
     .set({ expires_at: new Date(Date.now() - 1000) })
     .where('code', '=', late.code)
     .execute();
-  const cy = await signUp('Cy');
+  await callAs(cy, 'POST', '/home/preview', { code: late.code }, 400);
   await callAs(cy, 'POST', '/home/join', { code: late.code }, 400);
   await callAs(cy, 'POST', '/home/join', undefined, 400);
   // An invite to a home everyone has since left doesn't reopen it.
@@ -544,6 +555,12 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
     version_id: deeToast.versions[0]!.id,
     cook_date: '2099-01-01',
     portions: [{ target_kcal: 300 }],
+  });
+  assert.deepEqual(await callAs(dee, 'POST', '/home/preview', { code: null }), {
+    current_home_id: dee.householdId,
+    host: null,
+    recipes: 1,
+    services: 1,
   });
   await join(dee, cy);
   assert.equal((await svc.getService(deeHome, deePlan.id)).portions.length, 1);
@@ -642,6 +659,7 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
 
   // Two catalogues' onions are one item on the list.
   const list = await callAs<ShoppingList>(bo, 'GET', `/shopping?start=${tomorrow}&end=${tomorrow}`);
+  assert.equal(list.home_id, ana.householdId);
   assert.deepEqual(
     list.items.map((i) => [i.ingredient.toLowerCase(), i.amounts]),
     [['onion', [{ quantity: 2, unit: null }]]],

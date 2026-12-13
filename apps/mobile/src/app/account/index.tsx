@@ -6,6 +6,7 @@ import { useUser } from '@clerk/expo';
 import * as Clipboard from 'expo-clipboard';
 import type { Me } from '@feedr/core';
 import { Monogram, SettingRow } from '../../account-parts';
+import { stampDate } from '../../dates';
 import { PaletteSwatch } from '../../appearance';
 import {
   BackLink,
@@ -27,7 +28,7 @@ import {
 import { API_URL, useApiQuery, useStore } from '../../store';
 import { useAppearance } from '../../theme';
 
-// Design mock: the household, cooking and reminder settings hold local state only, and export
+// Design mock: the cooking and reminder settings hold local state only, and export
 // does nothing yet. The profile, appearance, agent access and sign-out are live.
 
 /**
@@ -90,14 +91,13 @@ function Section({ title, meta, children }: { title: string; meta?: string; chil
   );
 }
 
-/** Who's in your home (just you, until households exist), and the way to invite someone. */
-function Household({ name }: { name: string }) {
-  const members = [{ name, role: 'You · owner' }];
+function Household({ me }: { me: Me }) {
+  const members = [...me.home.members].sort((a, b) => Number(b.id === me.id) - Number(a.id === me.id));
   return (
     <Gutter style={{ paddingTop: 8 }}>
       <SectionHeader ruled title="Your home" meta={members.length === 1 ? '1 person' : `${members.length} people`} />
       {members.map((member, i) => (
-        <Row key={member.name} pad={14} align="center" rule={i > 0} last={i === members.length - 1}>
+        <Row key={member.id} pad={14} align="center" rule={i > 0} last={i === members.length - 1}>
           <Lane size="number">
             <Text variant="stepNumber" style={{ lineHeight: 22 }}>
               {String(i + 1).padStart(2, '0')}
@@ -105,15 +105,18 @@ function Household({ name }: { name: string }) {
           </Lane>
           <Fill style={{ gap: 1 }}>
             <Text variant="itemName">{member.name}</Text>
-            <Text variant="secondary">{member.role}</Text>
+            <Text variant="secondary">{member.id === me.id ? 'You' : `Joined ${stampDate(member.joined_at)}`}</Text>
           </Fill>
         </Row>
       ))}
       <Text variant="note" style={{ paddingTop: 16, paddingBottom: 18 }}>
-        Share one cookbook, meal plan and shopping list with someone you live with. You’ll both show up in People.
+        You share one meal plan and shopping list. Your recipes stay yours.
       </Text>
       <PrimaryButton label="Invite to your home" onPress={() => router.push('/account/invite')} />
-      <TextAction label="Got an invite? Join a home" style={{ marginTop: 18 }} onPress={() => {}} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 24, marginTop: 20 }}>
+        <TextAction label="Join with a code" onPress={() => router.push('/account/join')} />
+        {members.length > 1 && <TextAction label="Leave home" onPress={() => router.push('/account/leave')} />}
+      </View>
     </Gutter>
   );
 }
@@ -162,7 +165,7 @@ export default function Account() {
               />
             </View>
           </Gutter>
-          <Household name={name} />
+          <Household me={me.data} />
         </>
       )}
 

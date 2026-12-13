@@ -38,15 +38,16 @@ There is no tab bar. Home shows tonight's dinner, with a button straight into co
 Home ─┬─ Meal plan ── Recipe ── Cook mode ── Dish-up
       ├─ Cookbook ─── Recipe ── Cook mode
       ├─ Shopping list
-      └─ People
+      ├─ People
+      └─ Account ── Invite, join or leave a home
 ```
 
 - **Meal plan** is the week, day by day, with who is eating what. "+ Add dinner" opens the cookbook to pick a recipe for that meal.
-- **Cookbook** lists recipes with search and meal-type filters: breakfast, lunch, dinner and treats. A treat is something sweet, like a weekend bake. Agents write the recipes; the app only reads them.
+- **Cookbook** filters recipes by owner, search and meal type. Choose from breakfast, lunch, dinner and treats. A treat is something sweet, like a weekend bake. Agents write the recipes; the app only reads them.
 - **Cook mode** shows one step at a time with that step's ingredients and a timer. Finishing a planned meal leads to **Dish-up**, which turns the cooked weight into grams per plate.
 - **Shopping list** is the week's ingredients by aisle. Ticked items move to Ready at the bottom; ticks are kept on the phone.
 - **People** holds everyone's profile in your home. You can change only your own targets.
-- **Account** shows who's signed in and holds the settings, sign out and account deletion. Long-press your account ID to show Agent access, which makes a personal token for testing. Its home section is still a mock (see Shared homes).
+- **Account** shows who's signed in, your home and your settings. Long-press your account ID to show Agent access, which makes a personal token for testing.
 
 The app follows the system's light or dark appearance unless you pin one, and offers five colour palettes, under Account → Colour and mode.
 
@@ -87,7 +88,9 @@ Personal tokens are for Claude Code, scripts and `pnpm smoke:mcp`; connectors us
 
 ## Shared homes
 
-Every account gets a profile and a home of one at sign-up. A home's members share one meal plan and shopping list, and see each other's recipes and profiles, but each changes only their own. `POST /home/invites` makes a code that works once, for 7 days. `POST /home/join` with that code moves you into the home: your recipes and profile come with you, and your old plan stays behind. `POST /home/leave` gives you a home of your own again. The home you leave keeps its past, but loses your meals from today on and anything planned after today from your recipes. The app's screens for this are still mocks.
+Every account gets a profile and a home of one at sign-up. A home's members share one meal plan and shopping list, and see each other's recipes and profiles, but each changes only their own.
+
+Enter a code in Account or open an invite link. Both routes show a preview before anyone moves. `POST /home/preview` takes the code to preview joining, or `null` to preview leaving. `POST /home/invites` makes a code that works once, for 7 days. `POST /home/join` with that code moves you into the home: your recipes and profile come with you, and your old plan stays behind. `POST /home/leave` gives you a home of your own again. The home you leave keeps its past, but loses your meals from today on and anything planned after today from your recipes.
 
 ## Seed or empty an account
 

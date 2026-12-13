@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Person, RecipeSummary } from '@feedr/core';
+import type { RecipeSummary } from '@feedr/core';
 import { num } from '../../format';
 import {
   BackLink,
@@ -22,8 +22,7 @@ import { useApiQuery } from '../../store';
 // Design mock: there is no delete endpoint yet, so the button only says so. The counts are live.
 
 export default function DeleteAccount() {
-  const recipes = useApiQuery<RecipeSummary[]>(['recipes', ''], '/recipes');
-  const people = useApiQuery<Person[]>(['people'], '/people');
+  const recipes = useApiQuery<RecipeSummary[]>(['my-recipes'], '/recipes?owner=me');
   const [typed, setTyped] = useState('');
   const [tried, setTried] = useState(false);
   const ready = typed.trim().toUpperCase() === 'DELETE';
@@ -33,11 +32,7 @@ export default function DeleteAccount() {
       what: 'Recipes',
       detail: recipes.data ? `${num(recipes.data.length)} recipes and their versions` : 'Every recipe and its versions',
     },
-    { what: 'Meal plans', detail: 'Every planned meal, past and future' },
-    {
-      what: 'People',
-      detail: people.data ? `${num(people.data.length)} people and their targets` : 'Everyone you cook for',
-    },
+    { what: 'Profile', detail: 'Your name and targets' },
     { what: 'Agent access', detail: 'Every token, so connected agents stop working' },
   ];
 
@@ -64,7 +59,7 @@ export default function DeleteAccount() {
           </Row>
         ))}
         <Text variant="note" style={{ paddingTop: 16 }}>
-          If you share a home, the other person keeps it, with a copy of the recipes. Want a copy first?
+          Other members keep their accounts and recipes. Want a copy of yours first?
         </Text>
         <TextAction label="Export my data" style={{ marginTop: 14 }} onPress={() => {}} />
       </Gutter>

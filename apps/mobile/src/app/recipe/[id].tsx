@@ -21,15 +21,7 @@ import {
   TextAction,
   TopBar,
 } from '../../primitives';
-import {
-  IngredientRow,
-  lineAmount,
-  lineName,
-  prepLine,
-  stepIngredients,
-  stepNumber,
-  stepPieces,
-} from '../../recipe-parts';
+import { ingredientProps, IngredientRow, prepLine, stepIngredients, stepNumber, stepPieces } from '../../recipe-parts';
 import { useApiQuery, useStore } from '../../store';
 import { mono, sans, underline, useColors } from '../../theme';
 
@@ -55,8 +47,7 @@ function Ingredients({ version }: { version: RecipeVersion }) {
           {lines.map((l) => (
             <IngredientRow
               key={l.id}
-              quantity={lineAmount(l)}
-              name={lineName(l)}
+              {...ingredientProps(l)}
               detail={prepLine(l)}
               tag={l.optional ? 'Optional' : undefined}
               // Only the very last row closes the list; a group label's hairline closes the others.

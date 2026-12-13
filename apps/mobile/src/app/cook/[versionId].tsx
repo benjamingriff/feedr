@@ -20,12 +20,11 @@ import {
   WEB,
 } from '../../primitives';
 import {
+  ingredientProps,
   IngredientRow,
   prepLine,
   splitNote,
-  stepAmount,
   stepIngredients,
-  stepName,
   stepNumber,
   stepPieces,
 } from '../../recipe-parts';
@@ -188,8 +187,7 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
               return (
                 <IngredientRow
                   key={line.id}
-                  quantity={stepAmount(step, line)}
-                  name={stepName(step, line)}
+                  {...ingredientProps(line, step)}
                   highlight={on}
                   last={i === lines.length - 1}
                   detail={

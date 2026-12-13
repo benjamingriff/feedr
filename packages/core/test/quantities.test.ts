@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { countName, pluralise, quantityText } from '../src/index.ts';
 
 test('spoons and counts read as fractions, metric as numbers', () => {
-  const read = (q: number, unit: string | null) => quantityText(q, unit);
+  const read = quantityText;
   assert.equal(read(0.125, 'tsp'), '⅛');
   assert.equal(read(1.5, 'tsp'), '1½');
   assert.equal(read(0.75, 'tbsp'), '¾');
@@ -15,12 +15,15 @@ test('spoons and counts read as fractions, metric as numbers', () => {
   // No simple fraction: a rounded decimal.
   assert.equal(read(0.37, 'tsp'), '0.37');
   assert.equal(read(1.2345, null), '1.23');
+  assert.equal(read(0.001, 'tsp'), '0.001');
   // Metric units keep the number as given.
   assert.equal(read(250, 'g'), '250');
   assert.equal(read(0.5, 'kg'), '0.5');
   assert.equal(read(12.5, 'ml'), '12.5');
   assert.equal(read(1.5, 'litres'), '1.5');
   assert.equal(read(1.5, 'litre'), '1.5');
+  assert.equal(read(0.5, 'milligrams'), '0.5');
+  assert.equal(read(0.5, 'milliliter'), '0.5');
 });
 
 test('names are pluralised by their last word', () => {

@@ -18,12 +18,12 @@ const FRACTIONS: [number, string][] = [
 const TOLERANCE = 0.004;
 
 // Metric weights and volumes are measured on a scale or jug, so they keep their decimals.
-const DECIMAL_UNITS = new Set(['g', 'gram', 'kg', 'mg', 'ml', 'l', 'litre']);
+const DECIMAL_UNITS = new Set(['g', 'gram', 'kg', 'mg', 'milligram', 'ml', 'milliliter', 'l', 'litre']);
 
 /**
  * A quantity as a cook reads it: fractions for spoons, cups and counts ("⅛", "1½", "¾"),
  * the number as given for metric units ("250", "0.5"). A fraction with no simple glyph is
- * rounded to two places ("0.37").
+ * rounded to two places ("0.37") unless that would hide a nonzero amount.
  */
 export function quantityText(quantity: number, unit: string | null): string {
   const u = normaliseUnit(unit);
@@ -31,7 +31,7 @@ export function quantityText(quantity: number, unit: string | null): string {
   const whole = Math.floor(quantity);
   const rest = quantity - whole;
   const glyph = FRACTIONS.find(([f]) => Math.abs(rest - f) < TOLERANCE)?.[1];
-  if (!glyph) return String(Math.round(quantity * 100) / 100);
+  if (!glyph) return String(Math.round(quantity * 100) / 100 || quantity);
   return whole ? `${whole}${glyph}` : glyph;
 }
 

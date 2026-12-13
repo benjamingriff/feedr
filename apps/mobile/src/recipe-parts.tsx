@@ -15,20 +15,15 @@ import { mono } from './theme';
 // What the recipe page and cook mode share: ingredient rows, and finding a step's ingredients
 // and where they appear in its text.
 
-/** The quantity lane's text: quantity and unit, or the cook's line when there's no quantity. */
-export function lineAmount(line: IngredientLine) {
-  return line.quantity == null ? line.raw_text : amount(line.quantity, line.unit);
-}
-
-/** The name lane's text: "Egg", or "Eggs" beside a count of more than one. */
-export const lineName = (line: IngredientLine) => capitalise(countName(line.ingredient, line.quantity, line.unit));
-
-/** The name beside a step's amount, plural to match it like `lineName`. */
-export function stepName(step: Step, line: IngredientLine) {
-  const link = step.ingredients.find((i) => i.line_id === line.id);
-  return link?.quantity == null
-    ? lineName(line)
-    : capitalise(countName(line.ingredient, link.quantity, link.unit ?? line.unit));
+/** Use the same amount for both columns, including when a step uses only part of a line. */
+export function ingredientProps(line: IngredientLine, step?: Step) {
+  const link = step?.ingredients.find((i) => i.line_id === line.id);
+  const quantity = link?.quantity ?? line.quantity;
+  const unit = link?.quantity == null ? line.unit : (link.unit ?? line.unit);
+  return {
+    quantity: quantity == null ? line.raw_text : amount(quantity, unit),
+    name: capitalise(countName(line.ingredient, quantity, unit)),
+  };
 }
 
 /**
@@ -103,12 +98,6 @@ export function stepIngredients(step: Step, version: RecipeVersion): { lines: In
   ).map((m) => ({ start: m.start, end: m.end, line: candidates[m.index]! }));
   const named = new Set(terms.map((t) => t.line.id));
   return { lines: linked.size ? candidates : candidates.filter((l) => named.has(l.id)), terms };
-}
-
-/** The amount a step uses: its own when the link sets one, otherwise the whole line. */
-export function stepAmount(step: Step, line: IngredientLine) {
-  const link = step.ingredients.find((i) => i.line_id === line.id);
-  return link?.quantity == null ? lineAmount(line) : amount(link.quantity, link.unit ?? line.unit);
 }
 
 /**

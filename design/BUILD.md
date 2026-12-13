@@ -116,9 +116,8 @@ Supporting rules:
   - The meta row shows servings, prep, cook, and kcal per serving.
 - **Ingredients.** Group them by `section`. The quantity is
   `quantity + unit`, falling back to `raw_text`. Spoons, cups and counts show fractions
-  ("1½ tsp"), or two decimal places when there's no simple fraction; metric units show the
-  number as given. The prep line is
-  `preparation`, and "Optional" is a tag.
+  ("1½ tsp") or rounded decimals. Metric units keep their original precision. Pluralise
+  unitless counts above one ("2 eggs"). The prep line is `preparation`, and "Optional" is a tag.
 - **Method.**
   - Show the steps with their timer chips.
   - Mark ingredient terms using the step links (see Data changes), falling back to the name

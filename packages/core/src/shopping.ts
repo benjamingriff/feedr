@@ -31,6 +31,7 @@ export interface ShoppingItem {
 }
 
 export interface ShoppingList {
+  home_id: string;
   start: string | null;
   end: string | null;
   items: ShoppingItem[];

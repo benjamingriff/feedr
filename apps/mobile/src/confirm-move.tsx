@@ -1,7 +1,7 @@
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Home, HomePreview } from '@feedr/core';
+import type { HomePreview, Me } from '@feedr/core';
 import {
   BackLink,
   ErrorLine,
@@ -49,7 +49,15 @@ export function ConfirmMove({ code, onEdit }: { code: string | null; onEdit?: ()
     gcTime: 0,
   });
   const move = useMutation({
-    mutationFn: () => api<Home>(leaving ? '/home/leave' : '/home/join', { code }),
+    mutationFn: async (fromHome: string) => {
+      try {
+        await api(leaving ? '/home/leave' : '/home/join', { code });
+      } catch (error) {
+        // The move may have committed before the connection dropped. Never replay it automatically.
+        const current = await api<Me>('/me').catch(() => null);
+        if (!current || current.home.id === fromHome) throw error;
+      }
+    },
     onSuccess: () => {
       // A link can open over any screen. Drop the old stack and its data together so Back
       // can't reopen the previous home's meals or refetch them with the new membership.
@@ -95,7 +103,7 @@ export function ConfirmMove({ code, onEdit }: { code: string | null; onEdit?: ()
             )}
             <PrimaryButton
               label={leaving ? 'Leave home' : 'Join home'}
-              onPress={() => move.mutate()}
+              onPress={() => move.mutate(data.current_home_id)}
               disabled={move.isPending}
             />
           </Gutter>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Share, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
+import { createURL } from 'expo-linking';
 import type { HomeInvite } from '@feedr/core';
 import { stampDate } from '../../dates';
 import {
@@ -35,7 +36,8 @@ export default function Invite() {
   async function share(value: string) {
     setError('');
     try {
-      await Share.share({ message: `Join my home on feedr with code ${value}\nfeedr://account/join?code=${value}` });
+      const link = createURL('account/join', { queryParams: { code: value } });
+      await Share.share({ message: `Join my home on feedr with code ${value}\n${link}` });
     } catch {
       setError('Couldn’t share the invite. Copy the code instead.');
     }

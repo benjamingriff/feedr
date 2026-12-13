@@ -518,6 +518,7 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
   const typed = `${invite.code.slice(0, 4).toLowerCase()}-${invite.code.slice(4)}`;
   // Preview names the destination without consuming the code or moving Bo.
   assert.deepEqual(await callAs(bo, 'POST', '/home/preview', { code: typed }), {
+    current_home_id: bo.householdId,
     host: 'Ana',
     recipes: 0,
     services: 0,
@@ -556,6 +557,7 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
     portions: [{ target_kcal: 300 }],
   });
   assert.deepEqual(await callAs(dee, 'POST', '/home/preview', { code: null }), {
+    current_home_id: dee.householdId,
     host: null,
     recipes: 1,
     services: 1,
@@ -657,6 +659,7 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
 
   // Two catalogues' onions are one item on the list.
   const list = await callAs<ShoppingList>(bo, 'GET', `/shopping?start=${tomorrow}&end=${tomorrow}`);
+  assert.equal(list.home_id, ana.householdId);
   assert.deepEqual(
     list.items.map((i) => [i.ingredient.toLowerCase(), i.amounts]),
     [['onion', [{ quantity: 2, unit: null }]]],

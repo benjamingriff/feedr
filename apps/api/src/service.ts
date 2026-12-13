@@ -1048,6 +1048,7 @@ export async function shoppingList(
     })),
   );
   return {
+    home_id: viewer.householdId,
     start: 'start' in opts ? opts.start : null,
     end: 'end' in opts ? opts.end : null,
     items: aggregateShopping(lines),
@@ -1136,7 +1137,7 @@ async function checkInvite(viewer: Viewer, code: string, trx?: Transaction<DB>) 
 export async function previewHome(viewer: Viewer, code: string | null): Promise<HomePreview> {
   const host = code === null ? null : (await checkInvite(viewer, code)).host;
   const { recipes, services } = await accountDataCounts(viewer.id);
-  return { host, recipes, services };
+  return { current_home_id: viewer.householdId, host, recipes, services };
 }
 
 /**

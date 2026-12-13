@@ -44,7 +44,7 @@ Home ─┬─ Meal plan ─┬─ Recipe ─┬─ Cook mode ── Dish-up
 | `/people`, `/people/[id]` | Everyone in the home and an editor for your own profile. |
 | `/account` | Account: profile, your home, settings, sign out and delete. Long-press the account ID for agent tokens. The cooking and reminder settings, export and delete are mocks for now. |
 | `/appearance` | Colour palette and light or dark mode, opened from Account. |
-| `/account/invite` | Share a single-use code and a `feedr://account/join?code=…` link. Each new code is independent. |
+| `/account/invite` | Share a single-use code and a link for the current runtime (`feedr://account/join?code=…` in the installed app). Each new code is independent. |
 | `/account/join`, `/account/leave` | Preview what moves and confirm the change. |
 | `/account/delete` | Preview deleting the account (a mock). |
 

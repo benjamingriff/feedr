@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import type { Person, Recipe, RecipeSummary, Service, ShoppingList } from '@feedr/core';
+import type { Me, Person, Recipe, RecipeSummary, Service, ShoppingList } from '@feedr/core';
 import { addDays, monday, shortDate, today, weekRange } from '../dates';
 import { joinNames, minutes, num, totalMinutes } from '../format';
 import { eaterLine, tonight, useWeek, type Dish } from '../plan';
@@ -96,7 +96,8 @@ export default function Home() {
   const recipes = useApiQuery<RecipeSummary[]>(['recipes', ''], '/recipes');
   const shopping = useApiQuery<ShoppingList>(['shopping', start], `/shopping?start=${start}&end=${addDays(start, 6)}`);
   const people = useApiQuery<Person[]>(['people'], '/people');
-  const { me, ticked } = useTicks(start);
+  const me = useApiQuery<Me>(['me'], '/me');
+  const { ticked } = useTicks(start, shopping.data?.home_id);
   const queries = [plan, recipes, shopping, people, me];
 
   const dish = week && tonight(week, date);

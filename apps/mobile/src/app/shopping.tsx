@@ -60,7 +60,7 @@ export default function Shopping() {
   const thisWeek = monday(today());
   const start = params.week ? monday(params.week) : thisWeek;
   const query = useApiQuery<ShoppingList>(['shopping', start], `/shopping?start=${start}&end=${addDays(start, 6)}`);
-  const { me, ticked, ready, set } = useTicks(start);
+  const { ticked, ready, set } = useTicks(start, query.data?.home_id);
 
   const items = query.data?.items ?? [];
   // The API sorts by aisle then name, so both lists keep that order.
@@ -97,7 +97,6 @@ export default function Shopping() {
         lede={`${start === thisWeek ? "This week's plan" : `The plan for ${weekRange(start)}`}, grouped by aisle.`}
       />
       <QueryState query={query} />
-      {me.error && <QueryState query={me} />}
       {query.data && !items.length && <StateLine text="Nothing planned" />}
       {items.length > 0 && (
         <Gutter>

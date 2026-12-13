@@ -1,5 +1,6 @@
 import { createAccessToken } from './auth.ts';
 import { db, migrate } from './db.ts';
+import { createAccount } from './service.ts';
 
 // pnpm account:create "Your name"                       → new user + token
 // pnpm account:create "Token name" <userId>             → new token for an existing user
@@ -13,18 +14,14 @@ if (process.argv[3] === '--clerk') {
   if (!clerkUserId) throw new Error('Usage: pnpm account:create "Your name" --clerk <clerkUserId>');
   const user =
     (await db.selectFrom('users').select(['id', 'name']).where('clerk_user_id', '=', clerkUserId).executeTakeFirst()) ??
-    (await db
-      .insertInto('users')
-      .values({ name, clerk_user_id: clerkUserId })
-      .returning(['id', 'name'])
-      .executeTakeFirstOrThrow());
+    (await createAccount(name, clerkUserId))!;
   await db.destroy();
   console.log(JSON.stringify({ userId: user.id, name: user.name }, null, 2));
 } else {
   const existingId = process.argv[3];
   const user = existingId
     ? await db.selectFrom('users').select(['id', 'name']).where('id', '=', existingId).executeTakeFirstOrThrow()
-    : await db.insertInto('users').values({ name }).returning(['id', 'name']).executeTakeFirstOrThrow();
+    : (await createAccount(name))!;
   const token = await createAccessToken(user.id, existingId ? name : 'Initial personal token');
   await db.destroy();
   console.log(JSON.stringify({ userId: user.id, name: user.name, token }, null, 2));

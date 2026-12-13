@@ -2,9 +2,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { isMachineToken } from '@clerk/backend/internal';
 import { db } from './db.ts';
+import { createAccount, type Viewer } from './service.ts';
 
-export interface AuthUser {
-  id: string;
+/** The signed-in account. It is the Viewer every service call takes. */
+export interface AuthUser extends Viewer {
   name: string;
   auth: 'token' | 'clerk';
 }
@@ -78,12 +79,12 @@ export async function authenticate(header: string | undefined, oauthAudience?: s
     const row = await db
       .selectFrom('access_tokens as t')
       .innerJoin('users as u', 'u.id', 't.user_id')
-      .select(['u.id', 'u.name', 't.id as token_id'])
+      .select(['u.id', 'u.name', 'u.household_id', 't.id as token_id'])
       .where('t.hash', '=', hashToken(token))
       .executeTakeFirst();
     if (!row) return null;
     void db.updateTable('access_tokens').set({ last_used_at: new Date() }).where('id', '=', row.token_id).execute();
-    return { id: row.id, name: row.name, auth: 'token' };
+    return { id: row.id, name: row.name, householdId: row.household_id, auth: 'token' };
   }
 
   const secretKey = process.env.CLERK_SECRET_KEY;
@@ -99,14 +100,32 @@ export async function authenticate(header: string | undefined, oauthAudience?: s
     }
   }
   if (!clerkUserId) return null;
-  // First sign-in, from the app or a connector, creates the feedr user.
+  const find = () =>
+    db
+      .selectFrom('users')
+      .select(['id', 'name', 'household_id'])
+      .where('clerk_user_id', '=', clerkUserId)
+      .executeTakeFirst();
+  // First sign-in, from the app or a connector, creates the account, its home and its profile.
+  // null from createAccount means a request alongside this one made it first.
   const user =
-    (await db.selectFrom('users').select(['id', 'name']).where('clerk_user_id', '=', clerkUserId).executeTakeFirst()) ??
-    (await db
-      .insertInto('users')
-      .values({ name: 'Me', clerk_user_id: clerkUserId })
-      .onConflict((oc) => oc.column('clerk_user_id').doUpdateSet({ clerk_user_id: clerkUserId }))
-      .returning(['id', 'name'])
-      .executeTakeFirstOrThrow());
-  return { ...user, auth: 'clerk' };
+    (await find()) ?? (await createAccount(await clerkFirstName(clerkUserId), clerkUserId)) ?? (await find());
+  if (!user) return null;
+  return { id: user.id, name: user.name, householdId: user.household_id, auth: 'clerk' };
+}
+
+/**
+ * A new account's name: the Clerk user's first name, from their Apple or Google sign-in, or "Me".
+ * Sign-in waits for it, so it gives up after 3 seconds.
+ */
+async function clerkFirstName(clerkUserId: string): Promise<string> {
+  const lookup = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
+    .users.getUser(clerkUserId)
+    .then((user) => user.firstName?.trim() || 'Me');
+  const timeout = new Promise<string>((resolve) => setTimeout(() => resolve('Me'), 3000).unref());
+  try {
+    return await Promise.race([lookup, timeout]);
+  } catch {
+    return 'Me';
+  }
 }

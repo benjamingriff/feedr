@@ -4,11 +4,15 @@ import type { NutritionTotals } from './nutrition.ts';
 
 /** Response shapes shared by the REST API, the MCP server and the app. */
 
+/** A profile: one per account, so one per member of the home. Only its owner can change it. */
 export interface Person {
   id: string;
+  /** The account whose profile this is. */
+  user_id: string;
   name: string;
   weight_kg: number | null;
-  daily_kcal: number;
+  /** null: no target. Portions then use DEFAULT_DAILY_KCAL. */
+  daily_kcal: number | null;
   daily_protein_g: number | null;
   slot_split: SlotSplit;
 }
@@ -65,8 +69,16 @@ export interface RecipeVersion {
   created_at: string;
 }
 
+/** Who a recipe belongs to: a member of the home, or someone who has left it. */
+export interface RecipeOwner {
+  id: string;
+  name: string;
+}
+
 export interface RecipeSummary {
   id: string;
+  /** Only the owner can change the recipe or add versions. Everyone in their home can see and plan it. */
+  owner: RecipeOwner;
   title: string;
   description: string | null;
   kind: 'full' | 'simple';
@@ -133,7 +145,9 @@ export interface PlanMeal {
 export interface PlanDayPerson {
   person_id: string;
   name: string;
+  /** The daily target, or DEFAULT_DAILY_KCAL when they have none (default_kcal). */
   target_kcal: number;
+  default_kcal: boolean;
   target_protein_g: number | null;
   totals: NutritionTotals;
   meals: PlanMeal[];
@@ -152,8 +166,30 @@ export interface Plan {
   unassigned: Portion[];
 }
 
+export interface HomeMember {
+  /** The member's account. */
+  id: string;
+  /** Their profile's name. */
+  name: string;
+  person_id: string;
+}
+
+/** A home: the accounts that share one meal plan and shopping list. Everyone is in exactly one. */
+export interface Home {
+  id: string;
+  /** Oldest member first. */
+  members: HomeMember[];
+}
+
+/** A code that lets one person join the home. It works once, until expires_at. */
+export interface HomeInvite {
+  code: string;
+  expires_at: string;
+}
+
 export interface Me {
   id: string;
   name: string;
   auth: 'token' | 'clerk';
+  home: Home;
 }

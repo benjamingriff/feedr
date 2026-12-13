@@ -1,17 +1,22 @@
 // Sample data that shows off the app: pnpm seed <userId>
-// Two people, ten recipes (the katsu curry has sections, step links and timers) and this week's plan,
-// with a leftover lunch, a different breakfast each on Tuesday, a snack and two meals left to plan.
-// The apple crumble is a treat: in the cookbook, not the plan.
+// A shared home: your account, with targets, and a new sample account, Jess, with no calorie target
+// (so her portions use the default). Ten recipes between you (the katsu curry has sections, step
+// links and timers) and this week's plan, with a leftover lunch, a different breakfast each on
+// Tuesday, a snack and two meals left to plan. The apple crumble is a treat: in the cookbook, not the plan.
 import type { VersionInput } from '@feedr/core';
 import { db } from '../src/db.ts';
 import * as svc from '../src/service.ts';
 
 const userId = process.argv[2];
 if (!userId) throw new Error('Usage: pnpm seed <userId>  (pnpm account:list shows the ids)');
-// Seeding twice would duplicate everything, so it only fills an empty account.
-if (Object.values(await svc.accountDataCounts(userId)).some(Boolean)) {
+const account = await db.selectFrom('users').select('household_id').where('id', '=', userId).executeTakeFirst();
+if (!account) throw new Error(`No account ${userId}. pnpm account:list shows them.`);
+const me: svc.Viewer = { id: userId, householdId: account.household_id };
+// Seeding twice would duplicate everything, so it only fills an empty account in a home of its own.
+const counts = await svc.accountDataCounts(userId);
+if (counts.recipes || counts.ingredients || counts.services || (await svc.getHome(me)).members.length > 1) {
   await db.destroy();
-  throw new Error(`That account already has data. Empty it first with pnpm account:nuke ${userId}`);
+  throw new Error(`That account already has data or a shared home. Empty it first with pnpm account:nuke ${userId}`);
 }
 
 type Line = VersionInput['ingredients'][number];
@@ -68,15 +73,23 @@ function version(
   };
 }
 
-const ben = await svc.createPerson(userId, { name: 'Ben', weight_kg: 80, daily_kcal: 2400, daily_protein_g: 150 });
-const jess = await svc.createPerson(userId, { name: 'Jess', weight_kg: 62, daily_kcal: 1880, daily_protein_g: 110 });
+// You, with targets, and Jess, who joins your home with an invite and leaves her calories unset.
+const ben = await svc.updatePerson(me, (await svc.myProfile(me)).id, {
+  weight_kg: 80,
+  daily_kcal: 2400,
+  daily_protein_g: 150,
+});
+const jessAccount = (await svc.createAccount('Jess'))!;
+await svc.joinHome({ id: jessAccount.id, householdId: jessAccount.household_id }, (await svc.createInvite(me)).code);
+const her: svc.Viewer = { id: jessAccount.id, householdId: me.householdId };
+const jess = await svc.updatePerson(her, (await svc.myProfile(her)).id, { weight_kg: 62, daily_protein_g: 110 });
 
 /* --------------------------------- Recipes --------------------------------- */
 
 const SAUCE = 'Sauce';
 const CHICKEN_RICE = 'Chicken & rice';
 
-const katsu = await svc.createRecipe(userId, {
+const katsu = await svc.createRecipe(me, {
   title: 'Chicken katsu curry',
   description:
     'Crisp panko chicken with a mild, sweet curry sauce. Make the sauce while the chicken bakes, and everything lands at once.',
@@ -138,7 +151,7 @@ const katsu = await svc.createRecipe(userId, {
   }),
 });
 const katsuForTwo = await svc.createVersion(
-  userId,
+  me,
   katsu.id,
   version({
     label: 'For two',
@@ -195,7 +208,7 @@ const katsuForTwo = await svc.createVersion(
   }),
 );
 
-const salmon = await svc.createRecipe(userId, {
+const salmon = await svc.createRecipe(me, {
   title: 'Miso salmon with greens',
   description: 'Sticky glazed salmon roasted while the rice cooks, with pak choi steamed over the pan.',
   tags: ['dinner', 'fish', 'quick'],
@@ -228,7 +241,7 @@ const salmon = await svc.createRecipe(userId, {
   }),
 });
 
-const chickpea = await svc.createRecipe(userId, {
+const chickpea = await svc.createRecipe(her, {
   title: 'Chickpea & spinach curry',
   description: 'A storecupboard curry that reheats well for lunch.',
   tags: ['dinner', 'lunch', 'vegetarian', 'freezes well'],
@@ -264,7 +277,7 @@ const chickpea = await svc.createRecipe(userId, {
   }),
 });
 
-const wrap = await svc.createRecipe(userId, {
+const wrap = await svc.createRecipe(me, {
   title: 'Chicken caesar wrap',
   tags: ['lunch', 'quick'],
   original: version({
@@ -308,7 +321,7 @@ const oatsSteps = [
   ]),
   step('Top with the berries.', ['mixed berries']),
 ];
-const oats = await svc.createRecipe(userId, {
+const oats = await svc.createRecipe(me, {
   title: 'Overnight oats',
   tags: ['breakfast', 'make ahead'],
   original: version({
@@ -322,7 +335,7 @@ const oats = await svc.createRecipe(userId, {
   }),
 });
 const oatsForTwo = await svc.createVersion(
-  userId,
+  me,
   oats.id,
   version({
     label: 'For two',
@@ -351,7 +364,7 @@ const yogurtSteps = [
     'honey',
   ]),
 ];
-const yogurt = await svc.createRecipe(userId, {
+const yogurt = await svc.createRecipe(her, {
   title: 'Yogurt, berries & granola',
   tags: ['breakfast', 'quick'],
   original: version({
@@ -365,7 +378,7 @@ const yogurt = await svc.createRecipe(userId, {
   }),
 });
 const yogurtForTwo = await svc.createVersion(
-  userId,
+  her,
   yogurt.id,
   version({
     label: 'For two',
@@ -380,7 +393,7 @@ const yogurtForTwo = await svc.createVersion(
   }),
 );
 
-const traybake = await svc.createRecipe(userId, {
+const traybake = await svc.createRecipe(me, {
   title: 'Harissa chicken traybake',
   description: 'Everything roasts in one tin.',
   tags: ['dinner', 'one tin'],
@@ -413,7 +426,7 @@ const traybake = await svc.createRecipe(userId, {
   }),
 });
 
-const risotto = await svc.createRecipe(userId, {
+const risotto = await svc.createRecipe(her, {
   title: 'Mushroom risotto',
   tags: ['dinner', 'vegetarian'],
   original: version({
@@ -448,7 +461,7 @@ const risotto = await svc.createRecipe(userId, {
   }),
 });
 
-const apple = await svc.createRecipe(userId, {
+const apple = await svc.createRecipe(me, {
   title: 'Apple & peanut butter',
   kind: 'simple',
   tags: ['snack'],
@@ -463,7 +476,7 @@ const apple = await svc.createRecipe(userId, {
   }),
 });
 
-await svc.createRecipe(userId, {
+await svc.createRecipe(her, {
   title: 'Apple crumble',
   description: 'A weekend bake.',
   tags: ['treat'],
@@ -512,7 +525,7 @@ const both = [ben, jess];
 
 /** Plans a version cooked on a day, for the given people at each (day, slot) meal. */
 const plan = (versionId: string, cookDay: number, meals: [number, Slot][], people = both) =>
-  svc.planService(userId, {
+  svc.planService(me, {
     version_id: versionId,
     cook_date: day(cookDay),
     portions: meals.flatMap(([d, slot]) => people.map((p) => ({ person_id: p.id, date: day(d), slot }))),
@@ -544,4 +557,4 @@ await plan(apple.versions[0]!.id, THU, [[THU, 'snack']], [ben]);
 // Wednesday dinner and Saturday lunch are left to plan.
 
 await db.destroy();
-console.log(`Seeded 2 people, 10 recipes and this week's plan (from ${day(0)}).`);
+console.log(`Seeded a home for you and Jess (${jessAccount.id}), 10 recipes and this week's plan (from ${day(0)}).`);

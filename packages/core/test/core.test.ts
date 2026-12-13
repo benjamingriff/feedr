@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_DAILY_KCAL,
   DEFAULT_SLOT_SPLIT,
   aggregateShopping,
   defaultVersion,
@@ -18,9 +19,21 @@ const me = { daily_kcal: 2800, daily_protein_g: 180, slot_split: DEFAULT_SLOT_SP
 const partner = { daily_kcal: 2000, daily_protein_g: 110, slot_split: DEFAULT_SLOT_SPLIT };
 
 test('slot targets follow the daily split', () => {
-  assert.deepEqual(slotTarget(me, 'dinner'), { kcal: 980, protein_g: 63 });
-  assert.deepEqual(slotTarget(partner, 'dinner'), { kcal: 700, protein_g: 39 });
-  assert.deepEqual(slotTarget({ ...me, daily_protein_g: null }, 'snack'), { kcal: 280, protein_g: null });
+  assert.deepEqual(slotTarget(me, 'dinner'), { kcal: 980, protein_g: 63, default_kcal: false });
+  assert.deepEqual(slotTarget(partner, 'dinner'), { kcal: 700, protein_g: 39, default_kcal: false });
+  assert.deepEqual(slotTarget({ ...me, daily_protein_g: null }, 'snack'), {
+    kcal: 280,
+    protein_g: null,
+    default_kcal: false,
+  });
+});
+
+test('someone without a calorie target gets the default', () => {
+  assert.deepEqual(slotTarget({ ...partner, daily_kcal: null }, 'dinner'), {
+    kcal: DEFAULT_DAILY_KCAL * DEFAULT_SLOT_SPLIT.dinner,
+    protein_g: 39,
+    default_kcal: true,
+  });
 });
 
 test('shares are proportional to calorie targets', () => {
@@ -152,10 +165,30 @@ test('shopping list combines lines across recipes', () => {
   assert.equal(items.find((i) => i.ingredient_id === 'cream')!.optional, true);
 });
 
+test("two members' ingredients with one name are one shopping item", () => {
+  const line = (ingredient_id: string, ingredient: string, aisle: string | null): ShoppingLineInput => ({
+    ingredient_id,
+    ingredient,
+    aisle,
+    quantity: 1,
+    unit: null,
+    raw_text: ingredient,
+    optional: false,
+    recipe_title: ingredient_id,
+  });
+  const items = aggregateShopping([line('ben-onion', 'onion', 'Produce'), line('jess-onion', 'Onion', 'Veg')]);
+  assert.deepEqual(
+    items.map((i) => [i.ingredient_id, i.ingredient, i.aisle, i.amounts]),
+    [['ben-onion', 'onion', 'Produce', [{ quantity: 2, unit: null }]]],
+  );
+});
+
 test('shopping keeps small quantities exact', () => {
+  let order = 0;
   const line = (quantity: number, unit: string): ShoppingLineInput => ({
     ingredient_id: unit + quantity,
-    ingredient: 'x',
+    // Items sort by name, so these keep the order they're given in.
+    ingredient: `item ${order++}`,
     aisle: null,
     quantity,
     unit,

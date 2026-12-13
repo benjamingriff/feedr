@@ -1,5 +1,7 @@
+import { randomInt } from 'node:crypto';
 import { sql, type Selectable, type Transaction } from 'kysely';
 import {
+  DEFAULT_DAILY_KCAL,
   DEFAULT_SLOT_SPLIT,
   NUTRIENT_KEYS,
   SLOTS,
@@ -10,6 +12,8 @@ import {
   scaleNutrition,
   sharesFromTargets,
   slotTarget,
+  type Home,
+  type HomeInvite,
   type IngredientLine,
   type NutritionInput,
   type NutritionTotals,
@@ -28,8 +32,8 @@ import {
   type Slot,
   type VersionInput,
 } from '@feedr/core';
-import type { z } from 'zod';
-import type { PersonInput, PersonUpdate, PortionUpdate, RecipeUpdate, ServiceUpdate } from '@feedr/core';
+import { z } from 'zod';
+import type { PersonUpdate, PortionUpdate, RecipeUpdate, ServiceUpdate } from '@feedr/core';
 import { db, type DB } from './db.ts';
 
 export class NotFoundError extends Error {
@@ -38,14 +42,27 @@ export class NotFoundError extends Error {
   }
 }
 export class InvalidError extends Error {}
+/** The row is visible to the viewer, but it's another member's to change. */
+export class ForbiddenError extends Error {}
 
 type Db = typeof db | Transaction<DB>;
+
+/**
+ * Who's asking: their account, and the home whose plan they share. Every function here takes one.
+ * Anyone in a home can see its members' recipes and profiles, but only the owner can change them;
+ * the plan and shopping list belong to the home.
+ */
+export interface Viewer {
+  id: string;
+  householdId: string;
+}
 
 /* ---------------------------------- People --------------------------------- */
 
 function toPerson(row: Selectable<DB['people']>): Person {
   return {
     id: row.id,
+    user_id: row.user_id,
     name: row.name,
     weight_kg: row.weight_kg,
     daily_kcal: row.daily_kcal,
@@ -54,64 +71,56 @@ function toPerson(row: Selectable<DB['people']>): Person {
   };
 }
 
-export async function listPeople(userId: string): Promise<Person[]> {
-  const rows = await db
-    .selectFrom('people')
-    .selectAll()
-    .where('user_id', '=', userId)
-    .where('archived_at', 'is', null)
-    .orderBy('created_at')
+/** The profile of everyone in the viewer's home, one per account, oldest account first. */
+export async function listPeople(viewer: Viewer, trx: Db = db): Promise<Person[]> {
+  const rows = await trx
+    .selectFrom('people as p')
+    .innerJoin('users as u', 'u.id', 'p.user_id')
+    .selectAll('p')
+    .where('u.household_id', '=', viewer.householdId)
+    .where('p.archived_at', 'is', null)
+    .orderBy('u.created_at')
     .execute();
   return rows.map(toPerson);
 }
 
-export async function createPerson(userId: string, input: z.infer<typeof PersonInput>): Promise<Person> {
-  const row = await db
-    .insertInto('people')
-    .values({
-      user_id: userId,
-      name: input.name,
-      weight_kg: input.weight_kg ?? null,
-      daily_kcal: input.daily_kcal,
-      daily_protein_g: input.daily_protein_g ?? null,
-      slot_split: JSON.stringify(input.slot_split ?? DEFAULT_SLOT_SPLIT),
-    })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  return toPerson(row);
+/** The viewer's own profile. Every account has one from sign-up. */
+export async function myProfile(viewer: Viewer): Promise<Person> {
+  const person = (await listPeople(viewer)).find((p) => p.user_id === viewer.id);
+  if (!person) throw new NotFoundError('Profile');
+  return person;
 }
 
-export async function updatePerson(userId: string, id: string, input: z.infer<typeof PersonUpdate>): Promise<Person> {
-  const row = await db
-    .updateTable('people')
-    .set({
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.weight_kg !== undefined && { weight_kg: input.weight_kg }),
-      ...(input.daily_kcal !== undefined && { daily_kcal: input.daily_kcal }),
-      ...(input.daily_protein_g !== undefined && { daily_protein_g: input.daily_protein_g }),
-      ...(input.slot_split !== undefined && { slot_split: JSON.stringify(input.slot_split) }),
-    })
-    .where('id', '=', id)
-    .where('user_id', '=', userId)
-    .returningAll()
-    .executeTakeFirst();
-  if (!row) throw new NotFoundError('Person');
-  return toPerson(row);
-}
-
-export async function archivePerson(userId: string, id: string): Promise<void> {
-  const res = await db
-    .updateTable('people')
-    .set({ archived_at: new Date() })
-    .where('id', '=', id)
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
-  if (!res.numUpdatedRows) throw new NotFoundError('Person');
+/** Changes a profile. Anyone in the home can read it, but only its owner can change it. */
+export async function updatePerson(viewer: Viewer, id: string, input: z.infer<typeof PersonUpdate>): Promise<Person> {
+  const person = (await listPeople(viewer)).find((p) => p.id === id);
+  if (!person) throw new NotFoundError('Person');
+  if (person.user_id !== viewer.id)
+    throw new ForbiddenError(`This is ${person.name}'s profile. Only they can change it.`);
+  return db.transaction().execute(async (trx) => {
+    const row = await trx
+      .updateTable('people')
+      .set({
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.weight_kg !== undefined && { weight_kg: input.weight_kg }),
+        ...(input.daily_kcal !== undefined && { daily_kcal: input.daily_kcal }),
+        ...(input.daily_protein_g !== undefined && { daily_protein_g: input.daily_protein_g }),
+        ...(input.slot_split !== undefined && { slot_split: JSON.stringify(input.slot_split) }),
+      })
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    // The account goes by its profile's name.
+    if (input.name !== undefined) {
+      await trx.updateTable('users').set({ name: input.name }).where('id', '=', viewer.id).execute();
+    }
+    return toPerson(row);
+  });
 }
 
 /** Each person's calorie and protein target for a meal slot. */
-export async function slotTargets(userId: string, slot: Slot, personIds?: string[]) {
-  const people = (await listPeople(userId)).filter((p) => !personIds?.length || personIds.includes(p.id));
+export async function slotTargets(viewer: Viewer, slot: Slot, personIds?: string[]) {
+  const people = (await listPeople(viewer)).filter((p) => !personIds?.length || personIds.includes(p.id));
   if (personIds?.length && people.length !== personIds.length) throw new NotFoundError('Person');
   const targets = people.map((p) => ({ person_id: p.id, name: p.name, ...slotTarget(p, slot) }));
   return {
@@ -126,14 +135,17 @@ export async function slotTargets(userId: string, slot: Slot, personIds?: string
 
 /* -------------------------------- Ingredients ------------------------------- */
 
-export async function listIngredients(userId: string, q?: string) {
-  let query = db
-    .selectFrom('ingredients')
-    .select(['id', 'name', 'aisle'])
-    .where('user_id', '=', userId)
-    .orderBy('name');
-  if (q) query = query.where('name', 'ilike', `%${q}%`);
-  return query.execute();
+/**
+ * Ingredient names from the catalogues of everyone in the home, one per name, so agents reuse each
+ * other's spellings. Where two members have a name, the viewer's own row is the one returned.
+ */
+export async function listIngredients(viewer: Viewer, q?: string) {
+  const { rows } = await sql<{ id: string; name: string; aisle: string | null }>`
+    SELECT DISTINCT ON (lower(i.name)) i.id, i.name, i.aisle
+    FROM ingredients i JOIN users u ON u.id = i.user_id
+    WHERE u.household_id = ${viewer.householdId} ${q ? sql`AND i.name ILIKE ${`%${q}%`}` : sql``}
+    ORDER BY lower(i.name), i.user_id = ${viewer.id} DESC, i.created_at`.execute(db);
+  return rows;
 }
 
 async function upsertIngredient(trx: Db, userId: string, name: string, aisle: string | null | undefined) {
@@ -146,26 +158,61 @@ async function upsertIngredient(trx: Db, userId: string, name: string, aisle: st
 
 /* ---------------------------------- Recipes --------------------------------- */
 
-async function ownedRecipe(trx: Db, userId: string, recipeId: string) {
-  const recipe = await trx
-    .selectFrom('recipes')
-    .selectAll()
-    .where('id', '=', recipeId)
-    .where('user_id', '=', userId)
-    .executeTakeFirst();
+/** Recipes the viewer can see: those of everyone in their home, each with its owner's profile name. */
+function recipesInHome(trx: Db, viewer: Viewer) {
+  return trx
+    .selectFrom('recipes as r')
+    .innerJoin('users as u', 'u.id', 'r.user_id')
+    .leftJoin('people as owner', (join) =>
+      join.onRef('owner.user_id', '=', 'r.user_id').on('owner.archived_at', 'is', null),
+    )
+    .selectAll('r')
+    .select(sql<string>`coalesce(owner.name, u.name)`.as('owner_name'))
+    .where('u.household_id', '=', viewer.householdId);
+}
+
+type RecipeRow = Selectable<DB['recipes']> & { owner_name: string };
+
+/** A recipe the viewer can see, to read or plan. Writes use myRecipe. */
+async function homeRecipe(trx: Db, viewer: Viewer, recipeId: string): Promise<RecipeRow> {
+  const recipe = await recipesInHome(trx, viewer).where('r.id', '=', recipeId).executeTakeFirst();
   if (!recipe) throw new NotFoundError('Recipe');
   return recipe;
 }
 
-async function ownedVersion(trx: Db, userId: string, versionId: string) {
+/** Refuses a change to another member's recipe, saying whose it is and what the viewer can still do. */
+export function assertMine(viewer: Viewer, recipe: { title: string; owner: { id: string; name: string } }) {
+  if (recipe.owner.id === viewer.id) return;
+  throw new ForbiddenError(
+    `"${recipe.title}" is ${recipe.owner.name}'s recipe, so only they can change it or add versions. You can plan its versions as they are.`,
+  );
+}
+
+/** A recipe the viewer owns, to change. */
+async function myRecipe(trx: Db, viewer: Viewer, recipeId: string): Promise<RecipeRow> {
+  const recipe = await homeRecipe(trx, viewer, recipeId);
+  assertMine(viewer, { title: recipe.title, owner: { id: recipe.user_id, name: recipe.owner_name } });
+  return recipe;
+}
+
+/** A version of a recipe the viewer can see. */
+async function homeVersion(trx: Db, viewer: Viewer, versionId: string) {
   const version = await trx
     .selectFrom('recipe_versions as v')
     .innerJoin('recipes as r', 'r.id', 'v.recipe_id')
+    .innerJoin('users as u', 'u.id', 'r.user_id')
     .select(['v.id', 'v.recipe_id'])
     .where('v.id', '=', versionId)
-    .where('r.user_id', '=', userId)
+    .where('u.household_id', '=', viewer.householdId)
     .executeTakeFirst();
   if (!version) throw new NotFoundError('Version');
+  return version;
+}
+
+/** A version of a recipe the viewer owns. */
+async function myVersion(trx: Db, viewer: Viewer, versionId: string) {
+  const version = await homeVersion(trx, viewer, versionId);
+  await myRecipe(trx, viewer, version.recipe_id);
   return version;
 }
 
@@ -437,9 +484,10 @@ async function insertVersion(
   return id;
 }
 
-function recipeFields(r: Selectable<DB['recipes']>) {
+function recipeFields(r: RecipeRow) {
   return {
     id: r.id,
+    owner: { id: r.user_id, name: r.owner_name },
     title: r.title,
     description: r.description,
     kind: r.kind,
@@ -451,19 +499,28 @@ function recipeFields(r: Selectable<DB['recipes']>) {
   };
 }
 
+/** The home's cookbook: everyone's recipes, or one member's with owner ('me' or their account id). */
 export async function searchRecipes(
-  userId: string,
-  opts: { q?: string; tag?: string; include_archived?: boolean } = {},
+  viewer: Viewer,
+  opts: { q?: string; tag?: string; owner?: string; include_archived?: boolean } = {},
 ): Promise<RecipeSummary[]> {
-  let query = db.selectFrom('recipes').selectAll().where('user_id', '=', userId).orderBy('updated_at', 'desc');
-  if (!opts.include_archived) query = query.where('archived_at', 'is', null);
+  let query = recipesInHome(db, viewer).orderBy('r.updated_at', 'desc');
+  if (!opts.include_archived) query = query.where('r.archived_at', 'is', null);
+  if (opts.owner && opts.owner !== 'me' && !z.uuid().safeParse(opts.owner).success) {
+    throw new InvalidError('owner is "me" or a member\'s user_id from list_people');
+  }
+  if (opts.owner) query = query.where('r.user_id', '=', opts.owner === 'me' ? viewer.id : opts.owner);
   if (opts.q) {
     const q = `%${opts.q}%`;
     query = query.where((eb) =>
-      eb.or([eb('title', 'ilike', q), eb('description', 'ilike', q), eb(sql`array_to_string(tags, ' ')`, 'ilike', q)]),
+      eb.or([
+        eb('r.title', 'ilike', q),
+        eb('r.description', 'ilike', q),
+        eb(sql`array_to_string(r.tags, ' ')`, 'ilike', q),
+      ]),
     );
   }
-  if (opts.tag) query = query.where(sql<boolean>`${opts.tag} = ANY(tags)`);
+  if (opts.tag) query = query.where(sql<boolean>`${opts.tag} = ANY(r.tags)`);
   const recipes = await query.execute();
   if (!recipes.length) return [];
   const versions = await db
@@ -493,8 +550,8 @@ export async function searchRecipes(
   }));
 }
 
-export async function getRecipe(userId: string, recipeId: string, trx: Db = db): Promise<Recipe> {
-  const recipe = await ownedRecipe(trx, userId, recipeId);
+export async function getRecipe(viewer: Viewer, recipeId: string, trx: Db = db): Promise<Recipe> {
+  const recipe = await homeRecipe(trx, viewer, recipeId);
   const ids = (
     await trx
       .selectFrom('recipe_versions')
@@ -508,17 +565,17 @@ export async function getRecipe(userId: string, recipeId: string, trx: Db = db):
   return { ...recipeFields(recipe), versions: ids.map((id) => versions.get(id)!) };
 }
 
-export async function getVersion(userId: string, versionId: string): Promise<RecipeVersion> {
-  await ownedVersion(db, userId, versionId);
+export async function getVersion(viewer: Viewer, versionId: string): Promise<RecipeVersion> {
+  await homeVersion(db, viewer, versionId);
   return (await loadVersions(db, [versionId])).get(versionId)!;
 }
 
-export async function createRecipe(userId: string, input: RecipeCreate): Promise<Recipe> {
+export async function createRecipe(viewer: Viewer, input: RecipeCreate): Promise<Recipe> {
   return db.transaction().execute(async (trx) => {
     const { id } = await trx
       .insertInto('recipes')
       .values({
-        user_id: userId,
+        user_id: viewer.id,
         title: input.title,
         description: input.description ?? null,
         source_url: input.source_url ?? null,
@@ -529,17 +586,17 @@ export async function createRecipe(userId: string, input: RecipeCreate): Promise
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-    await insertVersion(trx, userId, id, { ...input.original, label: input.original.label ?? 'Original' }, true);
-    return getRecipe(userId, id, trx);
+    await insertVersion(trx, viewer.id, id, { ...input.original, label: input.original.label ?? 'Original' }, true);
+    return getRecipe(viewer, id, trx);
   });
 }
 
 export async function updateRecipe(
-  userId: string,
+  viewer: Viewer,
   recipeId: string,
   input: z.infer<typeof RecipeUpdate>,
 ): Promise<Recipe> {
-  await ownedRecipe(db, userId, recipeId);
+  await myRecipe(db, viewer, recipeId);
   await db
     .updateTable('recipes')
     .set({
@@ -554,32 +611,37 @@ export async function updateRecipe(
     })
     .where('id', '=', recipeId)
     .execute();
-  return getRecipe(userId, recipeId);
+  return getRecipe(viewer, recipeId);
 }
 
-export async function archiveRecipe(userId: string, recipeId: string): Promise<void> {
-  await ownedRecipe(db, userId, recipeId);
+export async function archiveRecipe(viewer: Viewer, recipeId: string): Promise<void> {
+  await myRecipe(db, viewer, recipeId);
   await db.updateTable('recipes').set({ archived_at: new Date() }).where('id', '=', recipeId).execute();
 }
 
-/** Deletes a recipe and its versions. Refused while a service uses one of them, since deleting would cascade to it. */
-export async function deleteRecipe(userId: string, recipeId: string): Promise<void> {
-  await ownedRecipe(db, userId, recipeId);
-  const used = await db
+/**
+ * Deletes a recipe and its versions. Refused while a service uses one of them, since deleting would
+ * cascade to it. That includes the past plans of a home the owner has left, which they can't see.
+ */
+export async function deleteRecipe(viewer: Viewer, recipeId: string): Promise<void> {
+  await myRecipe(db, viewer, recipeId);
+  const homes = await db
     .selectFrom('services')
     .innerJoin('recipe_versions as v', 'v.id', 'services.version_id')
-    .select('services.id')
+    .select('services.household_id')
+    .distinct()
     .where('v.recipe_id', '=', recipeId)
-    .executeTakeFirst();
-  if (used)
+    .execute();
+  if (homes.some((h) => h.household_id === viewer.householdId))
     throw new InvalidError('A planned service uses this recipe. Remove the service first, or archive the recipe.');
+  if (homes.length) throw new InvalidError("A past plan in a home you've left uses this recipe. Archive it instead.");
   await db.deleteFrom('recipes').where('id', '=', recipeId).execute();
 }
 
-export async function createVersion(userId: string, recipeId: string, input: VersionInput): Promise<RecipeVersion> {
+export async function createVersion(viewer: Viewer, recipeId: string, input: VersionInput): Promise<RecipeVersion> {
   return db.transaction().execute(async (trx) => {
-    await ownedRecipe(trx, userId, recipeId);
-    const id = await insertVersion(trx, userId, recipeId, input, false);
+    await myRecipe(trx, viewer, recipeId);
+    const id = await insertVersion(trx, viewer.id, recipeId, input, false);
     return (await loadVersions(trx, [id])).get(id)!;
   });
 }
@@ -589,12 +651,12 @@ export async function createVersion(userId: string, recipeId: string, input: Ver
  * Step links point at ingredient lines, so replacing ingredients without steps drops the links.
  */
 export async function updateVersion(
-  userId: string,
+  viewer: Viewer,
   versionId: string,
   input: Partial<VersionInput>,
 ): Promise<RecipeVersion> {
   return db.transaction().execute(async (trx) => {
-    const { recipe_id } = await ownedVersion(trx, userId, versionId);
+    const { recipe_id } = await myVersion(trx, viewer, versionId);
     const fields = {
       ...(input.label !== undefined && { label: input.label }),
       ...(input.servings !== undefined && { servings: input.servings }),
@@ -605,14 +667,14 @@ export async function updateVersion(
     if (Object.keys(fields).length) {
       await trx.updateTable('recipe_versions').set(fields).where('id', '=', versionId).execute();
     }
-    await writeVersionContents(trx, userId, versionId, input);
+    await writeVersionContents(trx, viewer.id, versionId, input);
     await trx.updateTable('recipes').set({ updated_at: new Date() }).where('id', '=', recipe_id).execute();
     return (await loadVersions(trx, [versionId])).get(versionId)!;
   });
 }
 
-export async function deleteVersion(userId: string, versionId: string): Promise<void> {
-  const { recipe_id } = await ownedVersion(db, userId, versionId);
+export async function deleteVersion(viewer: Viewer, versionId: string): Promise<void> {
+  const { recipe_id } = await myVersion(db, viewer, versionId);
   const used = await db.selectFrom('services').select('id').where('version_id', '=', versionId).executeTakeFirst();
   if (used) throw new InvalidError('This version is used by a planned service. Remove the service first.');
   const count = await db
@@ -626,8 +688,8 @@ export async function deleteVersion(userId: string, versionId: string): Promise<
 
 /* ------------------------------ Services & portions ------------------------- */
 
-async function resolvePortionTargets(userId: string, portions: PortionInput[]) {
-  const people = await listPeople(userId);
+async function resolvePortionTargets(viewer: Viewer, portions: PortionInput[]) {
+  const people = await listPeople(viewer);
   return portions.map((p) => {
     const person = p.person_id ? people.find((x) => x.id === p.person_id) : undefined;
     if (p.person_id && !person) throw new NotFoundError('Person');
@@ -642,24 +704,30 @@ async function resolvePortionTargets(userId: string, portions: PortionInput[]) {
   });
 }
 
-async function ownedService(trx: Db, userId: string, serviceId: string) {
+async function homeService(trx: Db, viewer: Viewer, serviceId: string) {
   const service = await trx
     .selectFrom('services')
     .selectAll()
     .where('id', '=', serviceId)
-    .where('user_id', '=', userId)
+    .where('household_id', '=', viewer.householdId)
     .executeTakeFirst();
   if (!service) throw new NotFoundError('Service');
   return service;
 }
 
-export async function planService(userId: string, input: ServiceCreate): Promise<Service> {
-  await ownedVersion(db, userId, input.version_id);
-  const portions = await resolvePortionTargets(userId, input.portions);
+/** Plans a version from anyone's recipe in the home. The service belongs to the home. */
+export async function planService(viewer: Viewer, input: ServiceCreate): Promise<Service> {
+  await homeVersion(db, viewer, input.version_id);
+  const portions = await resolvePortionTargets(viewer, input.portions);
   const id = await db.transaction().execute(async (trx) => {
     const { id } = await trx
       .insertInto('services')
-      .values({ user_id: userId, version_id: input.version_id, cook_date: input.cook_date, notes: input.notes ?? null })
+      .values({
+        household_id: viewer.householdId,
+        version_id: input.version_id,
+        cook_date: input.cook_date,
+        notes: input.notes ?? null,
+      })
       .returning('id')
       .executeTakeFirstOrThrow();
     await trx
@@ -668,15 +736,15 @@ export async function planService(userId: string, input: ServiceCreate): Promise
       .execute();
     return id;
   });
-  return getService(userId, id);
+  return getService(viewer, id);
 }
 
 /** Plans several services atomically, e.g. a week of breakfasts. */
-export async function planServices(userId: string, inputs: ServiceCreate[]): Promise<Service[]> {
+export async function planServices(viewer: Viewer, inputs: ServiceCreate[]): Promise<Service[]> {
   const prepared: { input: ServiceCreate; portions: Awaited<ReturnType<typeof resolvePortionTargets>> }[] = [];
   for (const input of inputs) {
-    await ownedVersion(db, userId, input.version_id);
-    prepared.push({ input, portions: await resolvePortionTargets(userId, input.portions) });
+    await homeVersion(db, viewer, input.version_id);
+    prepared.push({ input, portions: await resolvePortionTargets(viewer, input.portions) });
   }
   const ids = await db.transaction().execute(async (trx) => {
     const out: string[] = [];
@@ -684,7 +752,7 @@ export async function planServices(userId: string, inputs: ServiceCreate[]): Pro
       const { id } = await trx
         .insertInto('services')
         .values({
-          user_id: userId,
+          household_id: viewer.householdId,
           version_id: input.version_id,
           cook_date: input.cook_date,
           notes: input.notes ?? null,
@@ -699,20 +767,20 @@ export async function planServices(userId: string, inputs: ServiceCreate[]): Pro
     }
     return out;
   });
-  return Promise.all(ids.map((id) => getService(userId, id)));
+  return Promise.all(ids.map((id) => getService(viewer, id)));
 }
 
-export async function addPortions(userId: string, serviceId: string, portions: PortionInput[]): Promise<Service> {
-  await ownedService(db, userId, serviceId);
-  const rows = await resolvePortionTargets(userId, portions);
+export async function addPortions(viewer: Viewer, serviceId: string, portions: PortionInput[]): Promise<Service> {
+  await homeService(db, viewer, serviceId);
+  const rows = await resolvePortionTargets(viewer, portions);
   await db
     .insertInto('portions')
     .values(rows.map((p) => ({ ...p, service_id: serviceId })))
     .execute();
-  return getService(userId, serviceId);
+  return getService(viewer, serviceId);
 }
 
-export async function getService(userId: string, serviceId: string): Promise<Service> {
+export async function getService(viewer: Viewer, serviceId: string): Promise<Service> {
   const s = await db
     .selectFrom('services as s')
     .innerJoin('recipe_versions as v', 'v.id', 's.version_id')
@@ -725,7 +793,7 @@ export async function getService(userId: string, serviceId: string): Promise<Ser
       'v.servings as version_servings',
     ])
     .where('s.id', '=', serviceId)
-    .where('s.user_id', '=', userId)
+    .where('s.household_id', '=', viewer.householdId)
     .executeTakeFirst();
   if (!s) throw new NotFoundError('Service');
   const [portionRows, nutrition] = await Promise.all([
@@ -769,51 +837,45 @@ export async function getService(userId: string, serviceId: string): Promise<Ser
 }
 
 export async function updateService(
-  userId: string,
+  viewer: Viewer,
   serviceId: string,
   input: z.infer<typeof ServiceUpdate>,
 ): Promise<Service> {
-  await ownedService(db, userId, serviceId);
+  await homeService(db, viewer, serviceId);
   const fields = {
     ...(input.cooked_weight_g !== undefined && { cooked_weight_g: input.cooked_weight_g }),
     ...(input.cook_date !== undefined && { cook_date: input.cook_date }),
     ...(input.notes !== undefined && { notes: input.notes }),
   };
   if (Object.keys(fields).length) await db.updateTable('services').set(fields).where('id', '=', serviceId).execute();
-  return getService(userId, serviceId);
+  return getService(viewer, serviceId);
 }
 
-export async function deleteService(userId: string, serviceId: string): Promise<void> {
-  await ownedService(db, userId, serviceId);
+export async function deleteService(viewer: Viewer, serviceId: string): Promise<void> {
+  await homeService(db, viewer, serviceId);
   await db.deleteFrom('services').where('id', '=', serviceId).execute();
 }
 
-async function ownedPortion(userId: string, portionId: string) {
+async function homePortion(viewer: Viewer, portionId: string) {
   const p = await db
     .selectFrom('portions as p')
     .innerJoin('services as s', 's.id', 'p.service_id')
     .select(['p.id', 'p.service_id'])
     .where('p.id', '=', portionId)
-    .where('s.user_id', '=', userId)
+    .where('s.household_id', '=', viewer.householdId)
     .executeTakeFirst();
   if (!p) throw new NotFoundError('Portion');
   return p;
 }
 
 export async function updatePortion(
-  userId: string,
+  viewer: Viewer,
   portionId: string,
   input: z.infer<typeof PortionUpdate>,
 ): Promise<Service> {
-  const { service_id } = await ownedPortion(userId, portionId);
-  if (input.person_id) {
-    const person = await db
-      .selectFrom('people')
-      .select('id')
-      .where('id', '=', input.person_id)
-      .where('user_id', '=', userId)
-      .executeTakeFirst();
-    if (!person) throw new NotFoundError('Person');
+  const { service_id } = await homePortion(viewer, portionId);
+  if (input.person_id && !(await listPeople(viewer)).some((p) => p.id === input.person_id)) {
+    throw new NotFoundError('Person');
   }
   const fields = {
     ...(input.person_id !== undefined && { person_id: input.person_id }),
@@ -822,19 +884,19 @@ export async function updatePortion(
     ...(input.target_kcal !== undefined && { target_kcal: input.target_kcal }),
   };
   if (Object.keys(fields).length) await db.updateTable('portions').set(fields).where('id', '=', portionId).execute();
-  return getService(userId, service_id);
+  return getService(viewer, service_id);
 }
 
 /** Removes a portion. Removing the last portion removes the service. */
-export async function removePortion(userId: string, portionId: string): Promise<Service | null> {
-  const { service_id } = await ownedPortion(userId, portionId);
+export async function removePortion(viewer: Viewer, portionId: string): Promise<Service | null> {
+  const { service_id } = await homePortion(viewer, portionId);
   await db.deleteFrom('portions').where('id', '=', portionId).execute();
   const left = await db.selectFrom('portions').select('id').where('service_id', '=', service_id).executeTakeFirst();
   if (!left) {
     await db.deleteFrom('services').where('id', '=', service_id).execute();
     return null;
   }
-  return getService(userId, service_id);
+  return getService(viewer, service_id);
 }
 
 /* ----------------------------------- Plan ----------------------------------- */
@@ -863,9 +925,9 @@ function datesBetween(start: string, end: string): string[] {
   return out;
 }
 
-export async function getPlan(userId: string, start: string, end: string): Promise<Plan> {
+export async function getPlan(viewer: Viewer, start: string, end: string): Promise<Plan> {
   const dates = datesBetween(start, end);
-  const people = await listPeople(userId);
+  const members = await listPeople(viewer);
 
   // Every service with a portion in range or cooked in range, with all of its portions (shares need the whole service).
   const serviceIds = (
@@ -874,7 +936,7 @@ export async function getPlan(userId: string, start: string, end: string): Promi
       .leftJoin('portions as p', 'p.service_id', 's.id')
       .select('s.id')
       .distinct()
-      .where('s.user_id', '=', userId)
+      .where('s.household_id', '=', viewer.householdId)
       .where((eb) =>
         eb.or([
           eb.and([eb('p.date', '>=', start), eb('p.date', '<=', end)]),
@@ -883,14 +945,22 @@ export async function getPlan(userId: string, start: string, end: string): Promi
       )
       .execute()
   ).map((r) => r.id);
-  const services = await Promise.all(serviceIds.map((id) => getService(userId, id)));
+  const services = await Promise.all(serviceIds.map((id) => getService(viewer, id)));
+
+  // Someone who has left the home keeps their past meals in its plan, so they're listed too.
+  const named = new Set(services.flatMap((s) => s.portions.flatMap((p) => (p.person_id ? [p.person_id] : []))));
+  const gone = [...named].filter((id) => !members.some((p) => p.id === id));
+  const former = gone.length
+    ? (await db.selectFrom('people').selectAll().where('id', 'in', gone).orderBy('created_at').execute()).map(toPerson)
+    : [];
 
   const days: PlanDay[] = dates.map((date) => ({
     date,
-    people: people.map((person) => ({
+    people: [...members, ...former].map((person) => ({
       person_id: person.id,
       name: person.name,
-      target_kcal: person.daily_kcal,
+      target_kcal: person.daily_kcal ?? DEFAULT_DAILY_KCAL,
+      default_kcal: person.daily_kcal == null,
       target_protein_g: person.daily_protein_g,
       totals: emptyTotals(),
       meals: [],
@@ -922,27 +992,31 @@ export async function getPlan(userId: string, start: string, end: string): Promi
       entry.totals = addNutrition(entry.totals, portion.nutrition);
     }
   }
-  for (const day of days)
+  for (const day of days) {
     for (const p of day.people) p.meals.sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot));
+    // Former members only on the days they ate.
+    day.people = day.people.filter((p) => p.meals.length || members.some((m) => m.id === p.person_id));
+  }
   return { start, end, days, unassigned };
 }
 
 /* --------------------------------- Shopping --------------------------------- */
 
+/** The home's shopping list. Lines from different members' catalogues combine by name. */
 export async function shoppingList(
-  userId: string,
+  viewer: Viewer,
   opts: { start: string; end: string } | { version_ids: string[] },
 ): Promise<ShoppingList> {
   let versionIds: string[];
   if ('version_ids' in opts) {
-    for (const id of new Set(opts.version_ids)) await ownedVersion(db, userId, id);
+    for (const id of new Set(opts.version_ids)) await homeVersion(db, viewer, id);
     versionIds = opts.version_ids;
   } else {
     versionIds = (
       await db
         .selectFrom('services')
         .select('version_id')
-        .where('user_id', '=', userId)
+        .where('household_id', '=', viewer.householdId)
         .where('cook_date', '>=', opts.start)
         .where('cook_date', '<=', opts.end)
         .orderBy('cook_date')
@@ -979,12 +1053,155 @@ export async function shoppingList(
   };
 }
 
+/* ---------------------------------- Homes ---------------------------------- */
+
+class AccountExists extends Error {}
+
+/**
+ * Makes an account in a home of its own, with its profile, which has no targets yet. Returns null
+ * when the Clerk user already has an account (two first requests at once).
+ */
+export async function createAccount(name: string, clerkUserId: string | null = null) {
+  try {
+    return await db.transaction().execute(async (trx) => {
+      const home = await trx.insertInto('households').defaultValues().returning('id').executeTakeFirstOrThrow();
+      const user = await trx
+        .insertInto('users')
+        .values({ name, clerk_user_id: clerkUserId, household_id: home.id })
+        .onConflict((oc) => oc.column('clerk_user_id').doNothing())
+        .returning(['id', 'name', 'household_id'])
+        .executeTakeFirst();
+      if (!user) throw new AccountExists();
+      await trx
+        .insertInto('people')
+        .values({ user_id: user.id, name, slot_split: JSON.stringify(DEFAULT_SLOT_SPLIT) })
+        .execute();
+      return user;
+    });
+  } catch (error) {
+    if (error instanceof AccountExists) return null;
+    throw error;
+  }
+}
+
+export async function getHome(viewer: Viewer, trx: Db = db): Promise<Home> {
+  const members = await trx
+    .selectFrom('users as u')
+    .innerJoin('people as p', (join) => join.onRef('p.user_id', '=', 'u.id').on('p.archived_at', 'is', null))
+    .select(['u.id', 'p.name', 'p.id as person_id'])
+    .where('u.household_id', '=', viewer.householdId)
+    .orderBy('u.created_at')
+    .execute();
+  return { id: viewer.householdId, members };
+}
+
+// No 0/O or 1/I/L, so a code read aloud or typed from a message comes out right.
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const INVITE_DAYS = 7;
+
+/** A code that lets one person join the viewer's home, once, within a week. */
+export async function createInvite(viewer: Viewer): Promise<HomeInvite> {
+  const code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+  const expires = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000);
+  await db
+    .insertInto('invites')
+    .values({ code, household_id: viewer.householdId, created_by: viewer.id, expires_at: expires })
+    .execute();
+  return { code, expires_at: expires.toISOString() };
+}
+
+/**
+ * Moves the viewer into the home an invite is for. Their recipes and profile come with them, and
+ * they start on that home's plan; the home they leave keeps its own (see moveHome).
+ */
+export async function joinHome(viewer: Viewer, code: string): Promise<Home> {
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return db.transaction().execute(async (trx) => {
+    const invite = await trx.selectFrom('invites').selectAll().where('code', '=', clean).forUpdate().executeTakeFirst();
+    if (!invite || invite.used_at || invite.expires_at < new Date()) {
+      throw new InvalidError("That invite code doesn't work. It may have expired or been used: ask for a new one.");
+    }
+    if (invite.household_id === viewer.householdId) throw new InvalidError("You're already in this home.");
+    // A home everyone has left keeps its plan unseen; an old invite mustn't reopen it.
+    const member = await trx
+      .selectFrom('users')
+      .select('id')
+      .where('household_id', '=', invite.household_id)
+      .executeTakeFirst();
+    if (!member) throw new InvalidError('Nobody lives in that home any more: ask for a new invite.');
+    await trx
+      .updateTable('invites')
+      .set({ used_by: viewer.id, used_at: new Date() })
+      .where('code', '=', clean)
+      .execute();
+    await moveHome(trx, viewer, invite.household_id);
+    return getHome({ id: viewer.id, householdId: invite.household_id }, trx);
+  });
+}
+
+/** Moves the viewer out of a shared home into a new home of their own. */
+export async function leaveHome(viewer: Viewer): Promise<Home> {
+  return db.transaction().execute(async (trx) => {
+    const others = await trx
+      .selectFrom('users')
+      .select('id')
+      .where('household_id', '=', viewer.householdId)
+      .where('id', '!=', viewer.id)
+      .executeTakeFirst();
+    if (!others) throw new InvalidError("You're the only one in this home.");
+    const home = await trx.insertInto('households').defaultValues().returning('id').executeTakeFirstOrThrow();
+    await moveHome(trx, viewer, home.id);
+    return getHome({ id: viewer.id, householdId: home.id }, trx);
+  });
+}
+
+/**
+ * Moves an account to another home. The home it leaves keeps its past, including meals from the
+ * account's recipes and its own past portions. If others still live there, it loses the account's
+ * meals from today on, and dishes cooked after today from the account's recipes, which it could no
+ * longer see. A home nobody is left in keeps its whole plan, unseen.
+ *
+ * Shares are worked out from all of a service's portions, so removing one changes what the others
+ * got. For a dish cooked today or earlier, the account's portions from today become unassigned
+ * leftovers instead, so what people already ate stays as it was.
+ */
+async function moveHome(trx: Transaction<DB>, viewer: Viewer, householdId: string) {
+  const old = viewer.householdId;
+  const others = await trx
+    .selectFrom('users')
+    .select('id')
+    .where('household_id', '=', old)
+    .where('id', '!=', viewer.id)
+    .executeTakeFirst();
+  if (others) {
+    await sql`
+      DELETE FROM services s USING recipe_versions v, recipes r
+      WHERE s.version_id = v.id AND v.recipe_id = r.id
+        AND s.household_id = ${old} AND r.user_id = ${viewer.id} AND s.cook_date > current_date`.execute(trx);
+    const theirs = sql`
+      p.service_id = s.id AND s.household_id = ${old}
+        AND p.person_id IN (SELECT id FROM people WHERE user_id = ${viewer.id})
+        AND coalesce(p.date, s.cook_date) >= current_date`;
+    await sql`DELETE FROM portions p USING services s WHERE ${theirs} AND s.cook_date > current_date`.execute(trx);
+    await sql`
+      UPDATE portions p SET person_id = NULL FROM services s
+      WHERE ${theirs} AND s.cook_date <= current_date`.execute(trx);
+    // A service with no portions left has nobody to cook for.
+    await sql`
+      DELETE FROM services s
+      WHERE s.household_id = ${old} AND NOT EXISTS (SELECT 1 FROM portions p WHERE p.service_id = s.id)`.execute(trx);
+  }
+  await trx.updateTable('users').set({ household_id: householdId }).where('id', '=', viewer.id).execute();
+}
+
 /* ------------------------------ Account data ------------------------------ */
 
 export interface AccountDataCounts {
+  /** Every person the account has had: its profile, and people archived when homes arrived. */
   people: number;
   recipes: number;
   ingredients: number;
+  /** The plan of the account's home, which any other members share. */
   services: number;
 }
 
@@ -995,20 +1212,39 @@ export async function accountDataCounts(userId: string): Promise<AccountDataCoun
       (SELECT count(*) FROM people WHERE user_id = ${userId})::int AS people,
       (SELECT count(*) FROM recipes WHERE user_id = ${userId})::int AS recipes,
       (SELECT count(*) FROM ingredients WHERE user_id = ${userId})::int AS ingredients,
-      (SELECT count(*) FROM services WHERE user_id = ${userId})::int AS services
+      (SELECT count(*) FROM services
+        WHERE household_id = (SELECT household_id FROM users WHERE id = ${userId}))::int AS services
   `.execute(db);
   return rows[0]!;
 }
 
 /**
- * Deletes everything an account holds: people, recipes (with their versions), ingredients and the plan.
- * The account itself stays, so its Apple or Google sign-in and its agent tokens keep working.
+ * Deletes what an account holds: its recipes (with their versions, and any meal cooked from them),
+ * its ingredients and archived people. In a home of its own, the plan goes too. In a shared home, it
+ * moves to an empty home of its own first, leaving the others their plan. The account and its profile
+ * stay, so its Apple or Google sign-in and its agent tokens keep working.
  */
 export async function clearAccountData(userId: string): Promise<void> {
   await db.transaction().execute(async (trx) => {
-    await trx.deleteFrom('services').where('user_id', '=', userId).execute();
+    const { household_id } = await trx
+      .selectFrom('users')
+      .select('household_id')
+      .where('id', '=', userId)
+      .executeTakeFirstOrThrow();
+    const shared = await trx
+      .selectFrom('users')
+      .select('id')
+      .where('household_id', '=', household_id)
+      .where('id', '!=', userId)
+      .executeTakeFirst();
+    if (shared) {
+      const home = await trx.insertInto('households').defaultValues().returning('id').executeTakeFirstOrThrow();
+      await moveHome(trx, { id: userId, householdId: household_id }, home.id);
+    } else {
+      await trx.deleteFrom('services').where('household_id', '=', household_id).execute();
+    }
     await trx.deleteFrom('recipes').where('user_id', '=', userId).execute();
     await trx.deleteFrom('ingredients').where('user_id', '=', userId).execute();
-    await trx.deleteFrom('people').where('user_id', '=', userId).execute();
+    await trx.deleteFrom('people').where('user_id', '=', userId).where('archived_at', 'is not', null).execute();
   });
 }

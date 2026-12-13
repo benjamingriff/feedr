@@ -18,6 +18,7 @@ export interface ShoppingAmount {
 }
 
 export interface ShoppingItem {
+  /** The first line's ingredient. Members' catalogues each have their own row for a name. */
   ingredient_id: string;
   ingredient: string;
   aisle: string;
@@ -37,7 +38,11 @@ export interface ShoppingList {
 
 export const OTHER_AISLE = 'Other';
 
-/** Combines ingredient lines from many versions into one list grouped by ingredient and aisle. */
+/**
+ * Combines ingredient lines from many versions into one list grouped by ingredient and aisle.
+ * Lines are grouped by name, ignoring case, because each member of a home has their own catalogue:
+ * two people's "onion" are different rows. When their aisles differ, the first line's wins.
+ */
 export function aggregateShopping(lines: ShoppingLineInput[]): ShoppingItem[] {
   const byIngredient = new Map<
     string,
@@ -45,7 +50,8 @@ export function aggregateShopping(lines: ShoppingLineInput[]): ShoppingItem[] {
   >();
 
   for (const line of lines) {
-    let entry = byIngredient.get(line.ingredient_id);
+    const name = line.ingredient.trim().toLowerCase();
+    let entry = byIngredient.get(name);
     if (!entry) {
       entry = {
         item: {
@@ -59,7 +65,7 @@ export function aggregateShopping(lines: ShoppingLineInput[]): ShoppingItem[] {
         },
         totals: new Map(),
       };
-      byIngredient.set(line.ingredient_id, entry);
+      byIngredient.set(name, entry);
     }
     const { item, totals } = entry;
     if (!line.optional) item.optional = false;

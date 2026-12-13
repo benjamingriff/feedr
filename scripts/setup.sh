@@ -506,19 +506,21 @@ printf '\n'; pause
 # ── 10. Demo data ──────────────────────────────────────────────────────────
 stage "Demo data"
 what "fills your account with sample data so every screen has something on"
-say  "                it: two people, nine recipes and this week's meal plan."
+say  "                it: a home shared with a sample account, Jess, ten recipes and this week's meal plan."
 if [[ -z "$signed_in" ]]; then
   you "nothing for now. Sign in first (stage 9), then re-run this wizard."
 else
   # Finds the feedr account the API made at sign-in (or makes it).
   feedr_user_id=$(pnpm_cli -s --filter @feedr/api account "$(jq -r .name <<<"$signed_in")" \
     --clerk "$(jq -r .id <<<"$signed_in")" | sed -n '/^{/,/^}/p' | jq -r .userId)
-  # The same check as pnpm seed, which only fills an empty account.
+  # The same check as pnpm seed, which only fills an empty account in a home of its own.
   rows=$(docker compose exec -T postgres psql -U feedr -d feedr -Atc \
-    "select (select count(*) from people where user_id = '$feedr_user_id')
-          + (select count(*) from recipes where user_id = '$feedr_user_id')
+    "select (select count(*) from recipes where user_id = '$feedr_user_id')
           + (select count(*) from ingredients where user_id = '$feedr_user_id')
-          + (select count(*) from services where user_id = '$feedr_user_id')" 2>/dev/null || echo "?")
+          + (select count(*) from services s join users u on u.household_id = s.household_id
+             where u.id = '$feedr_user_id')
+          + (select count(*) from users o join users u on o.household_id = u.household_id
+             where u.id = '$feedr_user_id' and o.id <> u.id)" 2>/dev/null || echo "?")
   if [[ "$rows" =~ ^[1-9] ]]; then
     you "nothing."
     ok "Your account already has data (pnpm account:nuke empties it)"

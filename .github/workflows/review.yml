@@ -1,0 +1,20 @@
+name: Review
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  impact:
+    name: Release impact (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Report changes relative to the base of this test merge
+        shell: bash
+        run: node scripts/release-impact.mjs HEAD^1 HEAD | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,7 @@
 import { cleanPhotos } from '../src/photo-storage.ts';
 import { after, before, test } from 'node:test';
 import { sql } from 'kysely';
-import assert from 'node:assert/strict';
+import assert, { partialDeepStrictEqual as contains } from 'node:assert/strict';
 import type {
   HomeInvite,
   Me,
@@ -784,4 +784,144 @@ test('only owners attach photos, shared readers can open them, and edits keep th
   await svc.deleteRecipe(me, dish.id);
   await cleanPhotos();
   assert.deepEqual(writes, ['PUT', 'PUT', 'DELETE', 'DELETE']);
+});
+
+// TestFlight baseline: release-2026-12-13-8 (f62338d). When support moves on, diff apps/mobile/src
+// between release tags and update the requests and fields those screens read. Keep expectations
+// independent of current core types and allow extra response fields. No checkout of the tag needed.
+// In contains(), an expected [] checks only that the field is an array.
+test('released client: preview a home move, find my profile and clear my targets', async () => {
+  const host = await signUp('Kit');
+  const guest = await signUp('Jo');
+  const invite = await callAs<{ code: string; expires_at: string }>(host, 'POST', '/home/invites', {}, 201);
+  assert.match(invite.code, /^[A-Z0-9]{8}$/);
+  assert.ok(Number.isFinite(Date.parse(invite.expires_at)));
+  const joining = { code: invite.code };
+  contains(await callAs(guest, 'POST', '/home/preview', joining), {
+    current_home_id: guest.householdId,
+    host: 'Kit',
+    recipes: 0,
+    services: 0,
+  });
+  await callAs(guest, 'POST', '/home/join', joining);
+
+  // ConfirmMove checks /me to recover from a lost response. Account renders the other member's join date.
+  type Member = { id: string; joined_at: string };
+  const readMe = () => callAs<{ home: { id: string; members: Member[] } }>(guest, 'GET', '/me');
+  const account = await readMe();
+  contains(account, { id: guest.id, name: 'Jo', home: { id: host.householdId } });
+  const other = account.home.members.find((m) => m.id === host.id)!;
+  contains(other, { name: 'Kit' });
+  assert.ok(Number.isFinite(Date.parse(other.joined_at)));
+  contains(account.home.members, [{ id: guest.id, name: 'Jo' }]);
+
+  const people = await callAs<{ id: string; user_id: string }[]>(guest, 'GET', '/people');
+  const mine = people.find((p) => p.user_id === guest.id)!;
+  const empty = { name: 'Jo', weight_kg: null, daily_kcal: null, daily_protein_g: null };
+  contains(mine, { ...empty, slot_split: { breakfast: 0.25, lunch: 0.3, dinner: 0.35, snack: 0.1 } });
+  const slot_split = { breakfast: 0.2, lunch: 0.3, dinner: 0.4, snack: 0.1 };
+  const targets = { name: 'Jo', weight_kg: 70, daily_kcal: 2200, daily_protein_g: 110, slot_split };
+  // The form omits an unchanged split and sends null for each cleared field.
+  for (const body of [targets, empty]) {
+    await callAs(guest, 'PATCH', `/people/${mine.id}`, body);
+    contains(await callAs(guest, 'GET', '/people'), [{ id: mine.id, ...body, slot_split }]);
+  }
+
+  const leave = { code: null };
+  contains(await callAs(guest, 'POST', '/home/preview', leave), {
+    current_home_id: host.householdId,
+    host: null,
+    recipes: 0,
+    services: 0,
+  });
+  await callAs(guest, 'POST', '/home/leave', leave);
+  const { home } = await readMe();
+  assert.match(home.id, /\S/);
+  assert.notEqual(home.id, host.householdId);
+});
+
+test('released client: plan a shared dinner, shop and dish up', async () => {
+  const kit = await signUp('Kit');
+  const jo = await signUp('Jo');
+  await join(jo, kit);
+  const recipe = await svc.createRecipe(kit, {
+    title: 'Omelette',
+    original: {
+      servings: 2,
+      ingredients: [
+        { ingredient: 'egg', quantity: 4, aisle: 'Dairy' },
+        { ingredient: 'salt', raw_text: 'To taste' },
+      ],
+      steps: [{ text: 'Whisk and fry.' }],
+      nutrition: nutrition(300, 24),
+    },
+  });
+  const version = recipe.versions[0]!.id;
+  const summary = { id: version, servings: 2, kcal: 300, is_original: true };
+  contains(await callAs(jo, 'GET', '/recipes'), [
+    { id: recipe.id, owner: { id: kit.id }, title: 'Omelette', tags: [], versions: [summary] },
+  ]);
+
+  const date = '2026-12-14';
+  const people = await callAs<{ id: string }[]>(jo, 'GET', '/people');
+  const portions = people.map((p) => ({ person_id: p.id, date, slot: 'dinner' }));
+  const request = { version_id: version, cook_date: date, portions };
+  const { id } = await callAs<{ id: string }>(jo, 'POST', '/services', request, 201);
+
+  // useWeek reads daily targets from the preceding Sunday and groups dishes by service_id.
+  const plan = await callAs<{ days: unknown[] }>(jo, 'GET', '/plan?start=2026-12-13&end=2026-12-20');
+  assert.equal(plan.days.length, 8);
+  contains(plan.days[0], { date: '2026-12-13', people: [{ name: 'Kit', target_kcal: 2000, meals: [] }] });
+  const dish = { recipe_id: recipe.id, recipe_title: 'Omelette', service_id: id };
+  const meal = { ...dish, slot: 'dinner', nutrition: { kcal: 150 } };
+  for (const name of ['Kit', 'Jo'])
+    contains(plan.days[1], { date, people: [{ name, totals: { kcal: 150 }, meals: [meal] }] });
+  contains(await callAs(jo, 'GET', `/recipes/${recipe.id}`), {
+    versions: [{ id: version, servings: 2, steps: [{ text: 'Whisk and fry.' }] }],
+  });
+
+  // Ticks are keyed by the home on the list and the ingredient name.
+  const egg = { ingredient: 'egg', aisle: 'Dairy', amounts: [{ quantity: 4, unit: null }] };
+  contains(await callAs(jo, 'GET', '/shopping?start=2026-12-14&end=2026-12-20'), {
+    home_id: kit.householdId,
+    items: [
+      { ...egg, unquantified: [], recipes: ['Omelette'], optional: false },
+      { ingredient: 'salt', amounts: [], unquantified: ['To taste'] },
+    ],
+  });
+
+  const path = `/services/${id}`;
+  type Dinner = { fraction: string; portions: { portion_id: string; person_name: string }[] };
+  const read = () => callAs<{ dish_up: { meals: Dinner[] } }>(jo, 'GET', path);
+  const service = await read();
+  contains(service, {
+    version_id: version,
+    version_label: 'Original',
+    cook_date: date,
+    recipe_title: 'Omelette',
+    cooked_weight_g: null,
+  });
+  const dinner = service.dish_up.meals[0]!;
+  assert.match(dinner.fraction, /\S/);
+  contains(dinner, { date, slot: 'dinner', share: 1, grams: null, ratio: '1:1' });
+  const plates = dinner.portions;
+  assert.deepEqual(plates.map((p) => p.person_name).sort(), ['Jo', 'Kit']);
+  for (const plate of plates) {
+    contains(plate, { share_of_meal: 0.5, grams: null });
+    contains(service, { portions: [{ id: plate.portion_id, nutrition: { kcal: 150, protein_g: 12 } }] });
+  }
+
+  for (const cooked_weight_g of [400, null]) {
+    await callAs(jo, 'PATCH', path, { cooked_weight_g });
+    const grams = cooked_weight_g === null ? null : 200;
+    contains(await read(), {
+      cooked_weight_g,
+      dish_up: { meals: [{ grams: cooked_weight_g, portions: [{ grams }, { grams }] }] },
+    });
+  }
+
+  // The app stays on dish-up until the last removal sends it back to the plan.
+  const remove = (plate: string) => callAs(jo, 'DELETE', `/portions/${plate}`);
+  contains(await remove(plates[0]!.portion_id), { service: { id } });
+  contains(await remove(plates[1]!.portion_id), { service: null });
 });

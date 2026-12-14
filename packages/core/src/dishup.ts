@@ -17,7 +17,7 @@ export interface DishUpPortion {
   /** Fraction of this meal's part of the dish. */
   share_of_meal: number;
   grams: number | null;
-  /** The last portion takes whatever is left, so rounding never leaves anyone short. */
+  /** The last portion takes whatever is left after rounding. */
   is_rest: boolean;
 }
 
@@ -54,15 +54,16 @@ export function dishUpGuide(portions: DishUpPortionInput[], cookedWeightG: numbe
   }
   const ordered = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, g]) => g);
 
-  // Grams rounded to 5 g; the very last portion takes the remainder.
+  // Only serve whole 5 g increments that still fit. The final plate gets the remainder.
   const flat = ordered.flat();
   const grams = new Map<string, number>();
   if (cookedWeightG != null) {
-    let used = 0;
+    let remaining = Math.round(cookedWeightG);
     flat.forEach((p, i) => {
-      const g = i === flat.length - 1 ? cookedWeightG - used : Math.round((p.share * cookedWeightG) / 5) * 5;
-      grams.set(p.id, Math.max(0, Math.round(g)));
-      used += g;
+      const rounded = Math.round((p.share * cookedWeightG) / 5) * 5;
+      const g = i === flat.length - 1 ? remaining : Math.min(rounded, Math.floor(remaining / 5) * 5);
+      grams.set(p.id, g);
+      remaining -= g;
     });
   }
 

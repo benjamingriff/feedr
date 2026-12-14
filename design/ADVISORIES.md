@@ -28,12 +28,8 @@ These came up in review, and `main` already handles them. Keep them that way.
 - **Scaling isn't linear.** The prototype's "for 4" version doubled everything except the
   curry paste. The MCP instructions already tell agents not to scale spices or aromatics
   linearly and to record the change in `notes`.
-- **Dish-up arithmetic, mostly.** Portions round to 5 g and the last one takes the rest
-  (`dishup.ts`), which matches what the prototype did. There's an edge case, though. If
-  rounding pushes the earlier portions up far enough, the remainder goes negative, gets
-  clamped to 0, and the grams add up to more than the pot. With 1,000 g and targets of
-  333, 333, 333 and 1, the plates get 335, 335, 335 and 0. That's rare with real targets,
-  but worth a focused test.
+- **Dish-up arithmetic.** Portions round to 5 g without exceeding what's left in the pot.
+  The last plate takes the remainder to the nearest gram (`dishup.ts`).
 - **Keep-awake in cook mode.**
 
 ## 1. Swapping a planned meal · Issue
@@ -193,5 +189,3 @@ mode, and leftovers counted at the wrong size. For future design work:
 2. Cook timers visible across steps, with a haptic on finish and a check before closing
    (item 4).
 3. Dish-up weighing hint and each portion's share of the whole dish (item 5).
-4. Dish-up grams can exceed the cooked weight in a rounding edge case (see "Already right
-   on main").

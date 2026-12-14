@@ -1,6 +1,7 @@
 import { AwsClient } from 'aws4fetch';
 import sharp from 'sharp';
 import { db } from './db.ts';
+import { errorKind } from './diagnostics.ts';
 
 /** Accept Railway bucket variables directly, or a full bucket URL for path-style S3. */
 export function photoStorage() {
@@ -62,8 +63,8 @@ export async function cleanPhotos() {
   for (const row of pending) {
     try {
       await storage.remove(row.object_key);
-    } catch {
-      console.error('Photo deletion failed, will retry');
+    } catch (error) {
+      console.error('Photo deletion failed, will retry', errorKind(error));
       await db
         .updateTable('photo_cleanup')
         .set({ delete_after: new Date(Date.now() + 300_000) })

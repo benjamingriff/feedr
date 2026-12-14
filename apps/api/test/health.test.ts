@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import pg from 'pg';
+import { errorKind } from '../src/diagnostics.ts';
 import { app } from '../src/app.ts';
 import { pool } from '../src/db.ts';
 
@@ -24,4 +26,13 @@ test('readiness fails closed when Postgres is busy, then recovers', { timeout: 5
   const res = await app.request('/health');
   assert.equal(res.status, 200);
   assert.equal((await res.json()).ok, true);
+});
+
+test('diagnostics only expose known error categories and database codes', () => {
+  const failure = Object.assign(new Error('private message'), { name: 'private name', code: 'private token' });
+  assert.equal(errorKind(failure), 'Error');
+  assert.equal(errorKind(Object.assign(failure, { code: 'ECONNREFUSED' })), 'ECONNREFUSED');
+  const duplicate = new pg.DatabaseError('private data', 0, 'error');
+  duplicate.code = '23505';
+  assert.equal(errorKind(duplicate), '23505');
 });

@@ -4,11 +4,12 @@ import { matchedRoutes } from 'hono/route';
 import { app, revision } from './app.ts';
 import { migrate } from './db.ts';
 import { cleanPhotos } from './photo-storage.ts';
+import { errorKind } from './diagnostics.ts';
 
 try {
   await migrate();
-} catch {
-  console.error(JSON.stringify({ event: 'migration_failed', revision }));
+} catch (error) {
+  console.error(JSON.stringify({ event: 'migration_failed', revision, error: errorKind(error) }));
   process.exit(1);
 }
 
@@ -25,7 +26,17 @@ server.use(async (c, next) => {
       ? release
       : undefined;
   const log = status >= 500 ? console.error : console.log;
-  log(JSON.stringify({ method: route?.method, route: route?.path, status, ms: Date.now() - start, revision, phone }));
+  log(
+    JSON.stringify({
+      method: c.req.method,
+      route: route?.path,
+      status,
+      ms: Date.now() - start,
+      revision,
+      phone,
+      error: status >= 500 && c.error ? errorKind(c.error) : undefined,
+    }),
+  );
 });
 server.route('/', app);
 const port = Number(process.env.PORT ?? 4100);
@@ -36,8 +47,8 @@ serve({ fetch: server.fetch, port, hostname: '0.0.0.0' }, () => {
 async function sweepPhotos() {
   try {
     await cleanPhotos();
-  } catch {
-    console.error('Could not clean up photos');
+  } catch (error) {
+    console.error('Could not clean up photos', errorKind(error));
   }
   setTimeout(sweepPhotos, 60_000).unref();
 }

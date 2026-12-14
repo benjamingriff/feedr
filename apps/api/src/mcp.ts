@@ -21,6 +21,7 @@ import {
 import type { AuthUser } from './auth.ts';
 import * as svc from './service.ts';
 import { checkRecipe, checkVersion, saveChecked, storedVersion } from './recipe-check.ts';
+import { errorKind } from './diagnostics.ts';
 
 const INSTRUCTIONS = `feedr stores recipes, plans meals and portions cooked dishes for a home.
 
@@ -118,7 +119,7 @@ async function run(fn: () => Promise<unknown>): Promise<Result> {
       error instanceof z.ZodError
         ? error.message
         : 'Internal error';
-    if (message === 'Internal error') console.error('MCP tool failed');
+    if (message === 'Internal error') console.error('MCP tool failed', errorKind(error));
     return { content: [{ type: 'text', text: message }], isError: true };
   }
 }

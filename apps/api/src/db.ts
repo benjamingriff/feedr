@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import type { Slot, SlotSplit } from '@feedr/core';
+import { errorKind } from './diagnostics.ts';
 
 // numeric → number, date → 'YYYY-MM-DD' string
 pg.types.setTypeParser(1700, (v) => Number(v));
@@ -142,9 +143,9 @@ export interface DB {
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL is not set. Copy .env.example to .env.');
 
-// A stalled connection handshake must eventually free its pool slot and allow a fresh probe.
+// Bound pool waits and connection handshakes for all callers, including the shared readiness probe.
 export const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 10_000 });
-pool.on('error', () => console.error('Idle database connection failed'));
+pool.on('error', (error) => console.error('Idle database connection failed', errorKind(error)));
 export const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 
 // Share one probe until pg settles, even if the HTTP deadline expires while waiting for a pool slot.
@@ -189,6 +190,7 @@ export async function migrate(): Promise<string[]> {
         await client.query('COMMIT');
         applied.push(file);
       } catch (error) {
+        console.error('Failed to apply migration', file);
         await client.query('ROLLBACK');
         throw error;
       }

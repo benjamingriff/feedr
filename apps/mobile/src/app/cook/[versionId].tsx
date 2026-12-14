@@ -5,7 +5,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Recipe, RecipeVersion, Step } from '@feedr/core';
 import { gallery, PhotoButton } from '../../photos';
-import { capitalise, minutes } from '../../format';
+import { minutes } from '../../format';
 import {
   BrandMark,
   Chip,
@@ -20,10 +20,10 @@ import {
   WEB,
 } from '../../primitives';
 import {
+  ingredientProps,
   IngredientRow,
   prepLine,
   splitNote,
-  stepAmount,
   stepIngredients,
   stepNumber,
   stepPieces,
@@ -187,8 +187,7 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
               return (
                 <IngredientRow
                   key={line.id}
-                  quantity={stepAmount(step, line)}
-                  name={capitalise(line.ingredient)}
+                  {...ingredientProps(line, step)}
                   highlight={on}
                   last={i === lines.length - 1}
                   detail={

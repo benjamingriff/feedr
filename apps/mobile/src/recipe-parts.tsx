@@ -1,6 +1,13 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
-import { matchIngredientNames, type IngredientLine, type RecipeVersion, type Step } from '@feedr/core';
+import {
+  countName,
+  matchIngredientNames,
+  quantityText,
+  type IngredientLine,
+  type RecipeVersion,
+  type Step,
+} from '@feedr/core';
 import { amount, capitalise } from './format';
 import { Chip, Fill, Lane, Row, Text } from './primitives';
 import { mono } from './theme';
@@ -8,9 +15,15 @@ import { mono } from './theme';
 // What the recipe page and cook mode share: ingredient rows, and finding a step's ingredients
 // and where they appear in its text.
 
-/** The quantity lane's text: quantity and unit, or the cook's line when there's no quantity. */
-export function lineAmount(line: IngredientLine) {
-  return line.quantity == null ? line.raw_text : amount(line.quantity, line.unit);
+/** Use the same amount for both columns, including when a step uses only part of a line. */
+export function ingredientProps(line: IngredientLine, step?: Step) {
+  const link = step?.ingredients.find((i) => i.line_id === line.id);
+  const quantity = link?.quantity ?? line.quantity;
+  const unit = link?.quantity == null ? line.unit : (link.unit ?? line.unit);
+  return {
+    quantity: quantity == null ? line.raw_text : amount(quantity, unit),
+    name: capitalise(countName(line.ingredient, quantity, unit)),
+  };
 }
 
 /**
@@ -87,12 +100,6 @@ export function stepIngredients(step: Step, version: RecipeVersion): { lines: In
   return { lines: linked.size ? candidates : candidates.filter((l) => named.has(l.id)), terms };
 }
 
-/** The amount a step uses: its own when the link sets one, otherwise the whole line. */
-export function stepAmount(step: Step, line: IngredientLine) {
-  const link = step.ingredients.find((i) => i.line_id === line.id);
-  return link?.quantity == null ? lineAmount(line) : amount(link.quantity, link.unit ?? line.unit);
-}
-
 /**
  * "· 4 of 6, 2 for step 05": how a line is shared between steps. Empty unless this step has
  * its own amount for the line.
@@ -110,7 +117,8 @@ export function splitNote(step: Step, line: IngredientLine, version: RecipeVersi
   // Bare numbers when every amount is in the line's unit ("4 of 6"); otherwise units on
   // all of them ("100 g of 1 kg"), so different units are never compared as numbers.
   const sameUnit = [mine, ...others].every((i) => (i.unit ?? line.unit) === line.unit);
-  const show = (q: number, unit: string | null) => (sameUnit ? String(q) : amount(q, unit ?? line.unit));
+  const show = (q: number, unit: string | null) =>
+    sameUnit ? quantityText(q, line.unit) : amount(q, unit ?? line.unit);
   return ` · ${[
     `${show(mine.quantity, mine.unit)} of ${show(line.quantity, line.unit)}`,
     ...others.map((i) => `${show(i.quantity!, i.unit)} for step ${i.step}`),

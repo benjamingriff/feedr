@@ -127,6 +127,21 @@ They read `PROD_DATABASE_URL` from the main checkout's `.env` (copy it from Rail
 
 ## Checks
 
+Use Node 24 and pnpm with a local Docker daemon.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm verify                                       # format, lint, types, core and API tests
+pnpm exec playwright install --only-shell chromium # once, and after Playwright upgrades
+pnpm verify:e2e                                   # Expo web journeys in Chromium
+```
+
+Each verification command starts and removes its own Postgres container. No app setup, keys or running services are needed. The journeys use the real API and fresh accounts with demo data. Only the temporary Expo copy substitutes Clerk with local personal tokens, so social sign-in and native behaviour are outside this check.
+
+Use `pnpm verify:e2e -g shopping` to run one journey. Failure screenshots are in `dist/test-results/` and in the separate, advisory **Web journeys** workflow on PRs.
+
+You can also run individual checks against your development setup.
+
 ```bash
 pnpm typecheck
 pnpm lint

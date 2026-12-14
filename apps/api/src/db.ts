@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import type { Slot, SlotSplit } from '@feedr/core';
+import { errorKind } from './diagnostics.ts';
 
 // numeric → number, date → 'YYYY-MM-DD' string
 pg.types.setTypeParser(1700, (v) => Number(v));
@@ -142,8 +143,31 @@ export interface DB {
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL is not set. Copy .env.example to .env.');
 
-export const pool = new pg.Pool({ connectionString });
+// Bound pool waits and connection handshakes for all callers, including the shared readiness probe.
+export const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 10_000 });
+pool.on('error', (error) => console.error('Idle database connection failed', errorKind(error)));
 export const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+
+// Share one probe until pg settles, even if the HTTP deadline expires while waiting for a pool slot.
+let probe: Promise<boolean> | undefined;
+export function databaseReady(): Promise<boolean> {
+  if (probe) return probe;
+  const query = { text: 'SELECT 1', query_timeout: 1000 };
+  probe = new Promise<boolean>((resolve) => {
+    const deadline = setTimeout(() => resolve(false), 1500);
+    void pool
+      .query(query)
+      .then(
+        () => resolve(true),
+        () => resolve(false),
+      )
+      .finally(() => {
+        clearTimeout(deadline);
+        probe = undefined;
+      });
+  });
+  return probe;
+}
 
 const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -166,6 +190,7 @@ export async function migrate(): Promise<string[]> {
         await client.query('COMMIT');
         applied.push(file);
       } catch (error) {
+        console.error('Failed to apply migration', file);
         await client.query('ROLLBACK');
         throw error;
       }

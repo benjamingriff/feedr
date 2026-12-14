@@ -3,6 +3,7 @@ import { createClerkClient, verifyToken } from '@clerk/backend';
 import { isMachineToken } from '@clerk/backend/internal';
 import { db } from './db.ts';
 import { createAccount, type Viewer } from './service.ts';
+import { errorKind } from './diagnostics.ts';
 
 /** The signed-in account. It is the Viewer every service call takes. */
 export interface AuthUser extends Viewer {
@@ -83,7 +84,12 @@ export async function authenticate(header: string | undefined, oauthAudience?: s
       .where('t.hash', '=', hashToken(token))
       .executeTakeFirst();
     if (!row) return null;
-    void db.updateTable('access_tokens').set({ last_used_at: new Date() }).where('id', '=', row.token_id).execute();
+    void db
+      .updateTable('access_tokens')
+      .set({ last_used_at: new Date() })
+      .where('id', '=', row.token_id)
+      .execute()
+      .catch((error) => console.error('Could not record token use', errorKind(error)));
     return { id: row.id, name: row.name, householdId: row.household_id, auth: 'token' };
   }
 

@@ -47,7 +47,7 @@ export const fonts = {
   GeistMono_400Regular,
   GeistMono_400Regular_Italic,
   GeistMono_500Medium,
-  /** Only for the "Continue with Google" button, which Google's branding rules set in Google Sans. */
+  /** Google specifies this font for its button. We use it for Apple too so both labels match. */
   GoogleSans_500Medium,
   HankenGrotesk_400Regular,
   HankenGrotesk_500Medium,

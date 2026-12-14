@@ -66,6 +66,8 @@ Photo storage is optional. Create a private Railway bucket in the API's environm
 
 The API and Postgres run on Railway, which deploys each commit on `main` once CI passes. Phones get changes when you run **Release** in GitHub Actions: an over-the-air update when only JavaScript changed, or a TestFlight build when native code did (a PR that needs one gets the `native change` label). `./scripts/deploy-setup.sh` sets up the accounts this needs; it's safe to re-run.
 
+Friday TestFlight builds are off by default. Set the GitHub Actions repository variable `FRIDAY_TESTFLIGHT` to `true` to check `main` at 22:00 Europe/London each Friday. With CI green on that commit, Release builds and submits once at most, only if no matching build or submission is in progress and no compatible build has more than 14 days left. It uses Apple's expiry when available, otherwise 90 days from upload or successful submission. Scheduled runs never publish over-the-air updates. To retry a failed Friday build, check the run summary and use manual Release.
+
 ## Connect an agent (MCP)
 
 In claude.ai (web, desktop and the phone app) or Grok Bot, add a custom connector with the URL `https://<api>/mcp` and sign in with Apple or Google. The connector signs in through Clerk with OAuth, as the same feedr account as the app. `./scripts/connectors-setup.sh` sets this up and checks each step.

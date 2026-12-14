@@ -1,8 +1,8 @@
-# Ships main to phones. Run it from the Actions tab ("Release" → Run workflow) when you want
-# what's merged on your phone; merging alone only deploys the API.
+# Ships main to phones. Friday runs are opt-in and only replenish TestFlight builds.
+# Run it from the Actions tab ("Release" → Run workflow) to ship manually.
 #
 # It computes the app's native fingerprint (a hash of everything native: Expo modules, app.json,
-# the Expo SDK). If a finished production build already has that fingerprint, the JavaScript goes
+# the Expo SDK). On manual runs, if a finished production build has that fingerprint, JavaScript goes
 # out as an over-the-air update in a minute and costs no build. If not, native code changed, so it
 # makes a new build (one of the free plan's 15 iOS builds a month) and submits it to TestFlight.
 # TestFlight builds expire after 90 days, so tick "build" to replace one when native code hasn't
@@ -12,6 +12,9 @@
 name: Release
 
 on:
+  schedule:
+    - cron: '0 22 * * 5'
+      timezone: Europe/London
   workflow_dispatch:
     inputs:
       message:
@@ -24,17 +27,19 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 permissions:
+  actions: read # check scheduled runs and CI on main
   contents: write # tag the release
 
 jobs:
   release:
     name: Update or build
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.FRIDAY_TESTFLIGHT == 'true')
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # A build waits in the free plan's queue, then about 20 minutes to build.
     timeout-minutes: 180
@@ -57,6 +62,7 @@ jobs:
         shell: bash # with pipefail, so a failed eas command stops the release
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           MESSAGE: ${{ inputs.message }}
           BUILD: ${{ inputs.build }}
         run: |
@@ -71,11 +77,16 @@ jobs:
             exit 1
           fi
 
-          builds=$(eas build:list --platform ios --build-profile production --fingerprint-hash "$hash" --limit 20 --json --non-interactive)
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            builds=$(node ../../scripts/friday-build.mjs "$hash")
+            [ -n "$builds" ] || exit 0
+          else
+            builds=$(eas build:list --platform ios --build-profile production --fingerprint-hash "$hash" --limit 20 --json --non-interactive)
+          fi
           finished=$(jq '[.[] | select(.status == "FINISHED")] | length' <<<"$builds")
           active=$(jq '[.[] | select(.status == "NEW" or .status == "IN_QUEUE" or .status == "IN_PROGRESS")] | length' <<<"$builds")
 
-          if [ "$finished" -gt 0 ] && [ "$BUILD" != true ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$finished" -gt 0 ] && [ "$BUILD" != true ]; then
             eas update --channel production --environment production --platform ios \
               --message "${MESSAGE:-$(git log -1 --pretty=%s)}" --non-interactive
             echo "kind=Update" >> "$GITHUB_OUTPUT"
@@ -124,13 +135,14 @@ jobs:
                 echo "    $submit $build_id"
               } >> "$GITHUB_STEP_SUMMARY"
               echo "::error::Build $build_id may not be on TestFlight. See the summary before rerunning Release."
-            elif [ "$BUILD" = true ]; then
-              echo "No build was started. Rerun Release with build ticked." >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$BUILD" = true ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              echo "No build was started. Run Release manually with build ticked." >> "$GITHUB_STEP_SUMMARY"
             fi
             exit "$status"
           fi
 
       - name: Tag the release
+        if: steps.ship.outputs.kind != ''
         env:
           GH_TOKEN: ${{ github.token }}
           KIND: ${{ steps.ship.outputs.kind }}

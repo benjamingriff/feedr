@@ -1,0 +1,32 @@
+# Advisory while we establish reliability. Keep the required CI jobs independent.
+name: Web journeys
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journeys-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journeys:
+    name: Expo web journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm verify:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: journey-failures
+          path: dist/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

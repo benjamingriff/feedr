@@ -1,0 +1,9 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "paths": {
+      "@clerk/expo": ["./clerk.ts"],
+      "@clerk/expo/token-cache": ["./clerk.ts"]
+    }
+  }
+}

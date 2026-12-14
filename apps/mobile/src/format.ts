@@ -1,4 +1,4 @@
-import { pluralise, quantityText } from '@feedr/core';
+import { isPlural, pluralise, quantityText } from '@feedr/core';
 
 // Display formatting shared by the screens.
 
@@ -44,6 +44,6 @@ const FIXED_UNITS = new Set(['g', 'kg', 'mg', 'ml', 'l', 'tsp', 'tbsp', 'oz', 'l
 export function amount(quantity: number, unit: string | null) {
   const q = quantityText(quantity, unit);
   if (!unit) return q;
-  const plural = quantity > 1 && !FIXED_UNITS.has(unit.toLowerCase()) ? pluralise(unit) : unit;
+  const plural = isPlural(quantity, unit) && !FIXED_UNITS.has(unit.toLowerCase()) ? pluralise(unit) : unit;
   return `${q} ${plural}`;
 }

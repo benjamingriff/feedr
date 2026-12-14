@@ -39,6 +39,7 @@ export function quantityText(quantity: number, unit: string | null): string {
 const IRREGULAR: Record<string, string> = {
   chilli: 'chillies',
   leaf: 'leaves',
+  loaf: 'loaves',
   potato: 'potatoes',
   tomato: 'tomatoes',
 };
@@ -65,5 +66,10 @@ export function pluralise(name: string): string {
  * unit is made plural ("2 eggs"); with a unit the unit carries the count ("2 cloves garlic").
  */
 export function countName(name: string, quantity: number | null, unit: string | null): string {
-  return quantity != null && quantity > 1 && !unit ? pluralise(name) : name;
+  return quantity != null && !unit && isPlural(quantity, unit) ? pluralise(name) : name;
+}
+
+/** Whether an amount reads as more than one once shown, so 1.001 (shown as "1") stays singular. */
+export function isPlural(quantity: number, unit: string | null): boolean {
+  return quantity > 1 && quantityText(quantity, unit) !== '1';
 }

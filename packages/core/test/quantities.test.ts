@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countName, pluralise, quantityText } from '../src/index.ts';
+import { countName, isPlural, pluralise, quantityText } from '../src/index.ts';
 
 test('spoons and counts read as fractions, metric as numbers', () => {
   const read = quantityText;
@@ -30,6 +30,7 @@ test('names are pluralised by their last word', () => {
   assert.equal(pluralise('egg'), 'eggs');
   assert.equal(pluralise('dried red chilli'), 'dried red chillies');
   assert.equal(pluralise('bay leaf'), 'bay leaves');
+  assert.equal(pluralise('loaf'), 'loaves');
   assert.equal(pluralise('tomato'), 'tomatoes');
   assert.equal(pluralise('peach'), 'peaches');
   assert.equal(pluralise('radish'), 'radishes');
@@ -46,4 +47,8 @@ test('only a unitless count of more than one is plural', () => {
   assert.equal(countName('egg', 1, null), 'egg');
   assert.equal(countName('garlic', 2, 'clove'), 'garlic');
   assert.equal(countName('salt', null, null), 'salt');
+  // Shown as "1", so singular to match.
+  assert.equal(countName('egg', 1.001, null), 'egg');
+  assert.equal(isPlural(1.001, 'cup'), false);
+  assert.equal(isPlural(1.5, 'cup'), true);
 });

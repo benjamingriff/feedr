@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { AccessibilityInfo, Image, Pressable, Text as RNText, View } from 'react-native';
+import { AccessibilityInfo, Pressable, Text as RNText, View } from 'react-native';
 import { useSSO } from '@clerk/expo';
+import { Image } from 'expo-image';
 import { ErrorLine, Gutter, PageHead, PrimaryButton, Screen, StateLine, Text, TopBar } from './primitives';
 import { API_URL, useStore } from './store';
-import { sans } from './theme';
 
 /** Runs an async action for a form, tracking whether it's busy and what went wrong. */
 function useAction() {
@@ -30,21 +30,13 @@ const brands = {
 type Brand = keyof typeof brands;
 
 /**
- * A "Continue with Apple" or "Continue with Google" button, drawn to each company's rules for
- * custom buttons. Apple sits next to Google to meet the App Store's login rule (guideline 4.8),
- * and both companies ask that neither button be smaller or lighter than the other, so the two
- * share one shape: 44 high, full width, square corners, white with a 1px #747775 stroke inside,
- * and logos on the same axis so both titles start 48 in. Colours and fonts are the brands', not
- * theme tokens, so the buttons look the same in light and dark. Titles ignore the system text
- * size so they keep Apple's and Google's proportions to the fixed 44 height.
- *
- * - Apple: Apple's left-aligned Medium logo file at the button's full height, and the title at
- *   43% of the height (19), black. The PNGs are Apple's, sized for 44pt buttons.
- * - Google: the standard G at 20×20, 16 from the edge and 12 from the title, in Google Sans
- *   Medium 14/20 #1F1F1F. The PNGs are Google's iOS G, rendered without the button around it.
+ * Keep the providers' colours in both themes. Fix the title at 14pt so it stays about 43% of
+ * the 33pt visible button height, with a 44pt tap target. Apple's SVG includes its own padding
+ * and fills the visible height. Both logos line up with Google's 16pt inset and 12pt title gap.
  */
 function BrandButton({ brand, onPress, disabled }: { brand: Brand; onPress: () => void; disabled: boolean }) {
   const { title } = brands[brand];
+  const apple = brand === 'apple';
   return (
     <Pressable
       accessibilityRole="button"
@@ -52,45 +44,36 @@ function BrandButton({ brand, onPress, disabled }: { brand: Brand; onPress: () =
       aria-disabled={disabled}
       disabled={disabled}
       onPress={onPress}
-      style={{ height: 44, flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff' }}
+      style={({ pressed }) => ({
+        height: 44,
+        justifyContent: 'center',
+        opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
+      })}
     >
-      {brand === 'apple' ? (
-        <>
+      <View style={{ height: 33, flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff' }}>
+        <View style={{ width: 48, paddingLeft: 4, alignItems: 'center' }}>
           <Image
-            source={require('../assets/sign-in/apple-logo.png')}
-            style={{ width: 31, height: 44, marginLeft: 10, marginRight: 7 }}
+            source={apple ? require('../assets/sign-in/apple-logo.svg') : require('../assets/sign-in/google-g.png')}
+            contentFit="contain"
+            style={apple ? { width: 30, height: 33 } : { width: 20, height: 20 }}
           />
-          <RNText allowFontScaling={false} style={{ fontFamily: sans[500], fontSize: 19, color: '#000000' }}>
-            {title}
-          </RNText>
-        </>
-      ) : (
-        <>
-          <Image
-            source={require('../assets/sign-in/google-g.png')}
-            style={{ width: 20, height: 20, marginLeft: 16, marginRight: 12 }}
-          />
-          <RNText
-            allowFontScaling={false}
-            style={{ fontFamily: 'GoogleSans_500Medium', fontSize: 14, lineHeight: 20, color: '#1f1f1f' }}
-          >
-            {title}
-          </RNText>
-        </>
-      )}
-      {/* The stroke sits on top, inside the edge, so Apple's logo file can fill the full height. */}
-      <View
-        style={{
-          position: 'absolute',
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-          borderWidth: 1,
-          borderColor: '#747775',
-          pointerEvents: 'none',
-        }}
-      />
+        </View>
+        <RNText
+          allowFontScaling={false}
+          style={{
+            fontFamily: 'GoogleSans_500Medium',
+            fontSize: 14,
+            lineHeight: 20,
+            color: apple ? '#000000' : '#1f1f1f',
+          }}
+        >
+          {title}
+        </RNText>
+        {/* Keep the stroke inside the edge without shrinking the Apple artwork. */}
+        <View
+          style={{ position: 'absolute', inset: 0, borderWidth: 1, borderColor: '#747775', pointerEvents: 'none' }}
+        />
+      </View>
     </Pressable>
   );
 }
@@ -115,7 +98,7 @@ function SocialSignIn() {
 
   function signIn(next: Brand) {
     setBrand(next);
-    // The buttons only dim, so tell screen reader users the press started something.
+    // Announce the chosen method while both buttons are disabled.
     AccessibilityInfo.announceForAccessibility(`Signing in with ${brands[next].name}`);
     void run(async () => {
       // Signed out, so any saved account is from a session that ended outside Sign out (it
@@ -135,7 +118,8 @@ function SocialSignIn() {
   // The brands' titles can't change, so progress shows on a line underneath instead.
   return (
     <>
-      <View style={{ gap: 12 }}>
+      {/* The two tap targets include 11pt of vertical padding between the visible buttons. */}
+      <View style={{ gap: 1 }}>
         <BrandButton brand="apple" disabled={busy} onPress={() => signIn('apple')} />
         <BrandButton brand="google" disabled={busy} onPress={() => signIn('google')} />
       </View>

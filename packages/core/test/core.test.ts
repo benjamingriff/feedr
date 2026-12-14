@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
 import {
   DEFAULT_DAILY_KCAL,
   DEFAULT_SLOT_SPLIT,
+  SLOTS,
   aggregateShopping,
   defaultVersion,
   dishUpGuide,
@@ -85,6 +87,50 @@ test('four portions over two meals split by meal, then person', () => {
   );
   assert.ok(grams.slice(0, -1).every((g) => g % 5 === 0));
   assert.equal(dinner!.grams! + lunch!.grams!, 2400);
+});
+
+test('rounding up earlier plates cannot allocate more than the pot', () => {
+  function split(weight: number, targets: number[]) {
+    const portions = targets.map((target_kcal, i) => ({
+      id: String(i),
+      person_name: null,
+      date: null,
+      slot: null,
+      target_kcal,
+    }));
+    return dishUpGuide(portions, weight).meals[0]!.portions.map((p) => p.grams);
+  }
+
+  assert.deepEqual(split(175, [500, 500, 500, 500, 50]), [45, 45, 45, 40, 0]);
+  assert.deepEqual(split(1000, [333, 333, 333, 1]), [335, 335, 330, 0]);
+});
+
+test('plates and meals account for the cooked weight to the nearest gram', () => {
+  const portion = fc.record({ slot: fc.constantFrom(...SLOTS), target_kcal: fc.integer({ min: 1, max: 1500 }) });
+  fc.assert(
+    fc.property(
+      fc.array(portion, { minLength: 1, maxLength: 20 }),
+      fc.integer({ min: 1, max: 50000 }),
+      (rows, tenths) => {
+        const portions = rows.map((p, i) => ({ ...p, id: String(i), person_name: null, date: '2026-11-02' }));
+        const weight = tenths / 10;
+        const { meals } = dishUpGuide(portions, weight);
+        const plates = meals.flatMap((m) => m.portions);
+        assert.ok(plates.every((p) => p.grams != null && Number.isInteger(p.grams) && p.grams >= 0));
+        assert.ok(plates.slice(0, -1).every((p) => p.grams! % 5 === 0));
+        for (const meal of meals) {
+          assert.equal(
+            meal.grams,
+            meal.portions.reduce((sum, p) => sum + p.grams!, 0),
+          );
+        }
+        assert.equal(
+          meals.reduce((sum, m) => sum + m.grams!, 0),
+          Math.round(weight),
+        );
+      },
+    ),
+  );
 });
 
 test('without a cooked weight there are no grams', () => {

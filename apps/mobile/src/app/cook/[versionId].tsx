@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Recipe, RecipeVersion, Step } from '@feedr/core';
+import { gallery, PhotoButton } from '../../photos';
 import { capitalise, minutes } from '../../format';
 import {
   BrandMark,
@@ -104,6 +105,7 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
   const { lines: listed, terms } = stepIngredients(step, version);
   // The tapped line moves to the top, right under the step text; the rest keep the recipe's order.
   const lines = active ? [...listed].sort((a, b) => Number(b.id === active) - Number(a.id === active)) : listed;
+  const photos = gallery(recipe, version);
   const isLast = index === steps.length - 1;
 
   return (
@@ -161,6 +163,11 @@ function Cooking({ recipe, version, serviceId }: { recipe: Recipe; version: Reci
             );
           })}
         </Text>
+        {photos.some((p) => p.step_id === step.id) && (
+          <View style={{ paddingTop: 16 }}>
+            <PhotoButton recipe={recipe} version={version} stepId={step.id} photos={photos} />
+          </View>
+        )}
         {step.timer_seconds != null && (
           <View style={{ paddingTop: 14 }}>
             <TimerChip

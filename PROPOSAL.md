@@ -15,6 +15,7 @@ A personal ReciMe-style app. Agents (Claude Code or any MCP client) import recip
 | `users`, `access_tokens` | One login for now, through Clerk (the app's Apple or Google sign-in, or a connector's OAuth). Personal tokens (hashed) for Claude Code and scripts. |
 | `people` | Who you cook for (no login): weight, daily kcal and protein targets, `slot_split` (fraction of daily kcal per slot; snack is the total for all snacks). |
 | `recipes` | Who the dish is and where it came from: title, description, source, tags, image. |
+| `recipe_photos` | Finished dish or individual step, caption and private bucket key. |
 | `recipe_versions` | What you actually cook. The original is the recipe as the household cooks it; agents add a version for each alternative (another main ingredient, a batch size, a calorie or protein target). Each version owns its own ingredients, steps and nutrition, because step text often contains amounts and times. |
 | `ingredients` | Canonical names per user, with aisle, so shopping lists combine. |
 | `recipe_ingredients`, `recipe_steps` | Belong to a version. |
@@ -47,4 +48,4 @@ Postgres and the API in Docker on your machine. Claude Code connects to `localho
 
 ## Later
 
-Hosting, a pantry, photos, Apple Health, more micronutrients.
+Hosting, a pantry, Apple Health, more micronutrients.

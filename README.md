@@ -51,6 +51,17 @@ Home ─┬─ Meal plan ── Recipe ── Cook mode ── Dish-up
 
 The app follows the system's light or dark appearance unless you pin one, and offers five colour palettes, under Account → Colour and mode.
 
+## Recipe photos
+
+**View photos** opens the finished dish and the selected version's step photos in cooking order. A step's **View photo** opens there directly. Swipe or use the arrows, tap to zoom and drag to pan. No photo downloads happen until the gallery opens.
+
+Photo storage is optional. Create a private Railway bucket in the API's environment and reference its `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID` and `SECRET_ACCESS_KEY` variables on the API service. For a path-style bucket, set `PHOTO_BUCKET_URL` to the full bucket URL instead of `BUCKET` and `ENDPOINT`. Use a separate bucket for development. Only the API needs credentials.
+
+- Call `add_recipe_photo` through MCP with `recipe_id`, `image_base64` (plain base64, JPEG, PNG or WebP up to 6 MiB and 50 megapixels), an optional `caption` and an optional `step_id` from `get_recipe`. Omit the step for a finished dish. Scripts can POST the same JSON without `recipe_id` to `/recipes/:id/photos`.
+- Keep the `id` of each retained step when editing a method. A step with photos cannot be dropped until its owner removes them using `delete_recipe_photo` with `recipe_id` and `photo_id`, or `DELETE /recipes/:id/photos/:photoId`.
+- Household members can request 15-minute signed links with `GET /recipes/:id/photos`. Anyone with a link can use it until expiry. The legacy `image_url` field is separate from the gallery.
+- The API strips metadata and stores a WebP up to 2400 pixels on its longest side. Postgres holds the photo references and a cleanup queue for deleted and interrupted uploads. Archiving preserves photos. The database backup excludes bucket contents.
+
 ## Deploy
 
 The API and Postgres run on Railway, which deploys each commit on `main` once CI passes. Phones get changes when you run **Release** in GitHub Actions: an over-the-air update when only JavaScript changed, or a TestFlight build when native code did (a PR that needs one gets the `native change` label). `./scripts/deploy-setup.sh` sets up the accounts this needs; it's safe to re-run.

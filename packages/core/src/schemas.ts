@@ -165,6 +165,31 @@ export const VersionInput = z.object({
 });
 export type VersionInput = z.infer<typeof VersionInput>;
 
+// Only edits can reuse a step id. A copied version gets new steps and no inherited step photos.
+export const VersionUpdate = VersionInput.partial().extend({
+  steps: z
+    .array(
+      StepInput.extend({
+        id: Id.optional().describe(
+          'For edits, keep the step id from get_recipe, even when reordering. Omit for new steps.',
+        ),
+      }),
+    )
+    .optional(),
+});
+export type VersionUpdate = z.infer<typeof VersionUpdate>;
+
+export const PhotoInput = z.object({
+  step_id: Id.nullish().describe('Use a step id from get_recipe, or omit for the finished dish.'),
+  caption: z.string().trim().min(1).max(240).nullish(),
+  image_base64: z
+    .string()
+    .min(1)
+    .max(8 * 1024 * 1024)
+    .describe('Base64 JPEG, PNG or WebP, up to 6 MiB before encoding.'),
+});
+export type PhotoInput = z.infer<typeof PhotoInput>;
+
 export const RecipeFields = z.object({
   title: z.string().min(1),
   description: z.string().nullish().describe('One or two sentences on what the dish is and what it is like to eat'),
@@ -172,7 +197,7 @@ export const RecipeFields = z.object({
   source_name: z.string().nullish(),
   kind: z.enum(['full', 'simple']).optional().describe('"simple" for snacks like "yoghurt + honey"'),
   tags: z.array(z.string()).optional().describe('Meal type: breakfast, lunch, dinner or treat'),
-  image_url: z.url().nullish(),
+  image_url: z.url().nullish().describe('Legacy source URL only. Use add_recipe_photo for the gallery.'),
 });
 
 export const RecipeCreate = RecipeFields.extend({

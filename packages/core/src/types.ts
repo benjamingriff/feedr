@@ -99,7 +99,14 @@ export interface RecipeSummary {
   updated_at: string;
 }
 
+export interface RecipePhoto {
+  id: string;
+  step_id: string | null;
+  caption: string | null;
+}
+
 export interface Recipe extends Omit<RecipeSummary, 'versions'> {
+  photos: RecipePhoto[];
   versions: RecipeVersion[];
 }
 

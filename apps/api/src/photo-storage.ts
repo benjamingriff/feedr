@@ -62,8 +62,8 @@ export async function cleanPhotos() {
   for (const row of pending) {
     try {
       await storage.remove(row.object_key);
-    } catch (error) {
-      console.error('Photo deletion failed, will retry', error);
+    } catch {
+      console.error('Photo deletion failed, will retry');
       await db
         .updateTable('photo_cleanup')
         .set({ delete_after: new Date(Date.now() + 300_000) })

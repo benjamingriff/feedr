@@ -18,6 +18,7 @@ import {
   type Me,
 } from '@feedr/core';
 import { authenticate, createAccessToken, mcpOAuth, type AuthUser } from './auth.ts';
+import { databaseReady } from './db.ts';
 import { handleMcp } from './mcp.ts';
 import * as svc from './service.ts';
 
@@ -39,11 +40,17 @@ app.onError((err, c) => {
   if (err instanceof svc.NotFoundError) return c.json({ error: err.message }, 404);
   if (err instanceof svc.ForbiddenError) return c.json({ error: err.message }, 403);
   if (err instanceof svc.InvalidError) return c.json({ error: err.message }, 400);
-  console.error(err);
   return c.json({ error: 'Internal error' }, 500);
 });
 
-app.get('/health', (c) => c.json({ ok: true }));
+const sha = process.env.RAILWAY_GIT_COMMIT_SHA;
+export const revision = sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+
+app.get('/health', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const ok = await databaseReady();
+  return c.json({ ok, revision }, ok ? 200 : 503);
+});
 
 // OAuth protected-resource metadata (RFC 9728) for /mcp. A connector finds it from the 401's
 // WWW-Authenticate header, then signs in with Clerk, the authorisation server it names.

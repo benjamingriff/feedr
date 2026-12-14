@@ -83,7 +83,12 @@ export async function authenticate(header: string | undefined, oauthAudience?: s
       .where('t.hash', '=', hashToken(token))
       .executeTakeFirst();
     if (!row) return null;
-    void db.updateTable('access_tokens').set({ last_used_at: new Date() }).where('id', '=', row.token_id).execute();
+    void db
+      .updateTable('access_tokens')
+      .set({ last_used_at: new Date() })
+      .where('id', '=', row.token_id)
+      .execute()
+      .catch(() => console.error('Could not record token use'));
     return { id: row.id, name: row.name, householdId: row.household_id, auth: 'token' };
   }
 

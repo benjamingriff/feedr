@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
+import * as Updates from 'expo-updates';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Me } from '@feedr/core';
 
@@ -53,6 +55,11 @@ export const API_URL = (() => {
   }
 })();
 
+// The installed iOS build stays the same across over-the-air updates.
+const build = Constants.platform?.ios?.buildNumber;
+const update = Updates.isEmbeddedLaunch ? 'embedded' : Updates.updateId;
+const release = build && update ? `${build}/${update}` : null;
+
 async function request<T>(
   url: string,
   token: string,
@@ -70,11 +77,13 @@ async function request<T>(
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
+          ...(release && { 'X-Feedr-Release': release }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
       });
     } catch {
+      console.warn('feedr request failed', controller.signal.aborted ? 'timeout' : 'network', release);
       throw new Error('Couldn’t reach feedr. Check your connection and try again.');
     }
     const data: unknown = response.status === 204 ? undefined : await response.json();

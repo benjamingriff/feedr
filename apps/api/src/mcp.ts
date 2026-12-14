@@ -118,7 +118,7 @@ async function run(fn: () => Promise<unknown>): Promise<Result> {
       error instanceof z.ZodError
         ? error.message
         : 'Internal error';
-    if (message === 'Internal error') console.error(error);
+    if (message === 'Internal error') console.error('MCP tool failed');
     return { content: [{ type: 'text', text: message }], isError: true };
   }
 }

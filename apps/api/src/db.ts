@@ -53,6 +53,15 @@ export interface DB {
     created_at: Timestamp;
     updated_at: Timestamp;
   };
+  recipe_photos: {
+    id: Generated<string>;
+    recipe_id: string;
+    step_id: string | null;
+    object_key: string;
+    caption: string | null;
+    position: Generated<string>;
+  };
+  photo_cleanup: { object_key: string; delete_after: Timestamp };
   recipe_versions: {
     id: Generated<string>;
     recipe_id: string;

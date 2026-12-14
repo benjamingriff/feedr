@@ -6,6 +6,7 @@ import {
   DateRange,
   IsoDate,
   PersonUpdate,
+  PhotoInput,
   PortionInput,
   PortionUpdate,
   RecipeCreate,
@@ -14,6 +15,7 @@ import {
   ServiceUpdate,
   Slot,
   VersionInput,
+  VersionUpdate,
   type Recipe,
 } from '@feedr/core';
 import type { AuthUser } from './auth.ts';
@@ -260,6 +262,23 @@ export function buildMcpServer(user: AuthUser): McpServer {
       ),
   );
   server.registerTool(
+    'add_recipe_photo',
+    {
+      description:
+        'Upload a photo of your finished dish or a cooking step. Use get_recipe for step ids. Send image bytes as base64 without a data URL prefix. Never attach ingredient photos.',
+      inputSchema: { recipe_id: id, ...PhotoInput.shape },
+    },
+    ({ recipe_id, ...photo }) => run(() => svc.addPhoto(u, recipe_id, photo)),
+  );
+  server.registerTool(
+    'delete_recipe_photo',
+    {
+      description: 'Permanently remove a photo from your recipe. Use get_recipe for photo ids.',
+      inputSchema: { recipe_id: id, photo_id: id },
+    },
+    ({ recipe_id, photo_id }) => run(() => svc.deletePhoto(u, recipe_id, photo_id)),
+  );
+  server.registerTool(
     'archive_recipe',
     {
       description: 'Hide one of your recipes from lists. Planned services keep working.',
@@ -304,7 +323,7 @@ export function buildMcpServer(user: AuthUser): McpServer {
     {
       description:
         "Edit a version by version_id, by create_recipe's rules. Ingredients, steps or nutrition given replace that part entirely. Send steps with replaced ingredients (links point at lines), and give replaced ingredients their nutrition estimates again, or published figures as nutrition (source from_source).",
-      inputSchema: { version_id: id, ...VersionInput.partial().shape, for_meals: ForMeals },
+      inputSchema: { version_id: id, ...VersionUpdate.shape, for_meals: ForMeals },
     },
     ({ version_id, for_meals, ...input }) =>
       run(async () => {

@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { sql, type Selectable, type Transaction } from 'kysely';
 import {
   DEFAULT_DAILY_KCAL,
@@ -18,6 +18,7 @@ import {
   type IngredientLine,
   type NutritionInput,
   type NutritionTotals,
+  type PhotoInput,
   type Person,
   type Plan,
   type PlanDay,
@@ -32,9 +33,11 @@ import {
   type ShoppingList,
   type Slot,
   type VersionInput,
+  type VersionUpdate,
 } from '@feedr/core';
 import { z } from 'zod';
 import type { PersonUpdate, PortionUpdate, RecipeUpdate, ServiceUpdate } from '@feedr/core';
+import { encodePhoto, photoStorage } from './photo-storage.ts';
 import { db, type DB } from './db.ts';
 
 export class NotFoundError extends Error {
@@ -303,7 +306,7 @@ async function writeVersionContents(
   trx: Db,
   userId: string,
   versionId: string,
-  input: Partial<Pick<VersionInput, 'ingredients' | 'steps' | 'nutrition'>>,
+  input: Pick<VersionUpdate, 'ingredients' | 'steps' | 'nutrition'>,
 ) {
   if (input.ingredients) {
     await trx.deleteFrom('recipe_ingredients').where('version_id', '=', versionId).execute();
@@ -327,23 +330,44 @@ async function writeVersionContents(
     }
   }
   if (input.steps) {
-    await trx.deleteFrom('recipe_steps').where('version_id', '=', versionId).execute();
-    if (input.steps.length) {
-      const stepRows = await trx
-        .insertInto('recipe_steps')
-        .values(
-          input.steps.map((s, i) => ({
-            version_id: versionId,
-            position: i,
-            text: s.text,
-            section: s.section ?? null,
-            timer_seconds: s.timer_seconds ?? null,
-          })),
-        )
-        .returning(['id', 'position'])
-        .execute();
-      await writeStepIngredients(trx, versionId, input.steps, stepRows);
+    // Explicit IDs keep photos with their step, including across reorders. Never guess by position.
+    const old = await trx
+      .selectFrom('recipe_steps')
+      .select('id')
+      .where('version_id', '=', versionId)
+      .forUpdate()
+      .execute();
+    const removed = new Set(old.map((s) => s.id));
+    const stepRows: { id: string; position: number }[] = [];
+    const inserts = [];
+    for (const [position, s] of input.steps.entries()) {
+      const values = { position, text: s.text, section: s.section ?? null, timer_seconds: s.timer_seconds ?? null };
+      if (s.id) {
+        if (!removed.delete(s.id))
+          throw new InvalidError('Use each existing step id from this version once. Omit id for new steps.');
+        await trx.updateTable('recipe_steps').set(values).where('id', '=', s.id).execute();
+        await trx.deleteFrom('step_ingredients').where('step_id', '=', s.id).execute();
+        stepRows.push({ id: s.id, position });
+      } else {
+        inserts.push({ version_id: versionId, ...values });
+      }
     }
+    if (removed.size) {
+      const photo = await trx
+        .selectFrom('recipe_photos')
+        .select('step_id')
+        .where('step_id', 'in', [...removed])
+        .executeTakeFirst();
+      if (photo)
+        throw new InvalidError(`Keep step id ${photo.step_id} to preserve its photos, or delete its photos first.`);
+      await trx
+        .deleteFrom('recipe_steps')
+        .where('id', 'in', [...removed])
+        .execute();
+    }
+    if (inserts.length)
+      stepRows.push(...(await trx.insertInto('recipe_steps').values(inserts).returning(['id', 'position']).execute()));
+    await writeStepIngredients(trx, versionId, input.steps, stepRows);
   }
   const nutrition = input.nutrition ?? (input.ingredients && lineTotals(input.ingredients));
   // New ingredients without figures would leave the old batch nutrition describing other amounts.
@@ -563,7 +587,83 @@ export async function getRecipe(viewer: Viewer, recipeId: string, trx: Db = db):
       .execute()
   ).map((v) => v.id);
   const versions = await loadVersions(trx, ids);
-  return { ...recipeFields(recipe), versions: ids.map((id) => versions.get(id)!) };
+  const photos = await trx
+    .selectFrom('recipe_photos')
+    .select(['id', 'step_id', 'caption'])
+    .where('recipe_id', '=', recipeId)
+    .orderBy('position')
+    .execute();
+  return { ...recipeFields(recipe), photos, versions: ids.map((id) => versions.get(id)!) };
+}
+
+function requireStorage() {
+  const storage = photoStorage();
+  if (!storage) throw new InvalidError('Photo storage is not configured.');
+  return storage;
+}
+
+export async function addPhoto(viewer: Viewer, recipeId: string, input: PhotoInput) {
+  await myRecipe(db, viewer, recipeId);
+  const storage = requireStorage();
+  const stepId = input.step_id ?? null;
+  if (stepId) {
+    const step = await db
+      .selectFrom('recipe_steps as s')
+      .innerJoin('recipe_versions as v', 'v.id', 's.version_id')
+      .select('s.id')
+      .where('s.id', '=', stepId)
+      .where('v.recipe_id', '=', recipeId)
+      .executeTakeFirst();
+    if (!step) throw new InvalidError('Use a step id from this recipe.');
+  }
+  const bytes = await encodePhoto(input.image_base64);
+  if (!bytes) throw new InvalidError('Use a JPEG, PNG or WebP photo of at most 50 megapixels.');
+  const key = `recipes/${recipeId}/${randomUUID()}.webp`;
+  // If the upload or the following transaction is interrupted, the object is still collected.
+  await db
+    .insertInto('photo_cleanup')
+    .values({ object_key: key, delete_after: new Date(Date.now() + 3_600_000) })
+    .execute();
+  await storage.put(key, bytes);
+  return db.transaction().execute(async (trx) => {
+    await trx
+      .deleteFrom('photo_cleanup')
+      .where('object_key', '=', key)
+      .returning('object_key')
+      .executeTakeFirstOrThrow();
+    await trx.updateTable('recipes').set({ updated_at: new Date() }).where('id', '=', recipeId).execute();
+    return trx
+      .insertInto('recipe_photos')
+      .values({ recipe_id: recipeId, step_id: stepId, caption: input.caption ?? null, object_key: key })
+      .returning(['id', 'step_id', 'caption'])
+      .executeTakeFirstOrThrow();
+  });
+}
+
+export async function deletePhoto(viewer: Viewer, recipeId: string, photoId: string) {
+  await myRecipe(db, viewer, recipeId);
+  await db.transaction().execute(async (trx) => {
+    const removed = await trx
+      .deleteFrom('recipe_photos')
+      .where('recipe_id', '=', recipeId)
+      .where('id', '=', photoId)
+      .returning('id')
+      .executeTakeFirst();
+    if (!removed) throw new NotFoundError('Photo');
+    await trx.updateTable('recipes').set({ updated_at: new Date() }).where('id', '=', recipeId).execute();
+  });
+}
+
+/** Only issue temporary links when the viewer opens the gallery. */
+export async function photoLinks(viewer: Viewer, recipeId: string) {
+  await homeRecipe(db, viewer, recipeId);
+  const storage = requireStorage();
+  const photos = await db
+    .selectFrom('recipe_photos')
+    .select(['id', 'object_key'])
+    .where('recipe_id', '=', recipeId)
+    .execute();
+  return Promise.all(photos.map(async (p) => ({ id: p.id, url: await storage.sign(p.object_key) })));
 }
 
 export async function getVersion(viewer: Viewer, versionId: string): Promise<RecipeVersion> {
@@ -651,13 +751,15 @@ export async function createVersion(viewer: Viewer, recipeId: string, input: Ver
  * Replaces whichever parts are given. Ingredients and steps are replaced as whole lists.
  * Step links point at ingredient lines, so replacing ingredients without steps drops the links.
  */
-export async function updateVersion(
-  viewer: Viewer,
-  versionId: string,
-  input: Partial<VersionInput>,
-): Promise<RecipeVersion> {
+export async function updateVersion(viewer: Viewer, versionId: string, input: VersionUpdate): Promise<RecipeVersion> {
   return db.transaction().execute(async (trx) => {
     const { recipe_id } = await myVersion(trx, viewer, versionId);
+    await trx
+      .selectFrom('recipe_versions')
+      .select('id')
+      .where('id', '=', versionId)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
     const fields = {
       ...(input.label !== undefined && { label: input.label }),
       ...(input.servings !== undefined && { servings: input.servings }),

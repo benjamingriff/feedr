@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { defaultVersion, type Recipe, type RecipeVersion, type Service, type Step } from '@feedr/core';
+import { gallery, PhotoButton } from '../../photos';
 import { stampDate } from '../../dates';
 import { capitalise, minutes, num, totalMinutes } from '../../format';
 import {
@@ -61,7 +62,17 @@ function Ingredients({ version }: { version: RecipeVersion }) {
 }
 
 /** A numbered step, with its ingredients' names marked and its timer as a chip. */
-function MethodStep({ step, version }: { step: Step; version: RecipeVersion }) {
+function MethodStep({
+  step,
+  version,
+  recipe,
+  photos,
+}: {
+  step: Step;
+  version: RecipeVersion;
+  recipe: Recipe;
+  photos: Recipe['photos'];
+}) {
   const { terms } = stepIngredients(step, version);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
@@ -80,6 +91,7 @@ function MethodStep({ step, version }: { step: Step; version: RecipeVersion }) {
             ),
           )}
         </Text>
+        <PhotoButton recipe={recipe} version={version} stepId={step.id} compact photos={photos} />
         {step.timer_seconds != null && (
           <Chip kind="timer" label={`◷ Timer · ${minutes(Math.round(step.timer_seconds / 60))}`} />
         )}
@@ -177,6 +189,7 @@ export default function RecipeScreen() {
     : serviceId
       ? service.data && (versions.find((v) => v.id === planned) ?? defaultVersion(versions))
       : defaultVersion(versions);
+  const photos = recipe && version ? gallery(recipe, version) : [];
   const next = version && versions[(versions.indexOf(version) + 1) % versions.length];
   const time = version && totalMinutes(version);
   const kcal = version?.nutrition?.kcal;
@@ -189,7 +202,10 @@ export default function RecipeScreen() {
         if (serviceId) void service.refetch();
       }}
     >
-      <TopBar left={<BackLink label={serviceId ? 'Plan' : 'Recipes'} fallback={serviceId ? '/plan' : '/cookbook'} />} />
+      <TopBar
+        left={<BackLink label={serviceId ? 'Plan' : 'Recipes'} fallback={serviceId ? '/plan' : '/cookbook'} />}
+        right={recipe && version && <PhotoButton recipe={recipe} version={version} photos={photos} />}
+      />
       <QueryState query={query} />
       {serviceId && recipe && <QueryState query={service} />}
       {recipe && version && (
@@ -279,7 +295,7 @@ export default function RecipeScreen() {
               gap={4}
             />
             {version.steps.map((step) => (
-              <MethodStep key={step.id} step={step} version={version} />
+              <MethodStep photos={photos} recipe={recipe} key={step.id} step={step} version={version} />
             ))}
           </Gutter>
           <PerServing version={version} />

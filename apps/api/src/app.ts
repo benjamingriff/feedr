@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z, ZodError } from 'zod';
 import {
   DateRange,
   PersonUpdate,
+  PhotoInput,
   PortionInput,
   PortionUpdate,
   RecipeCreate,
@@ -12,6 +14,7 @@ import {
   ServiceUpdate,
   Slot,
   VersionInput,
+  VersionUpdate,
   type Me,
 } from '@feedr/core';
 import { authenticate, createAccessToken, mcpOAuth, type AuthUser } from './auth.ts';
@@ -76,6 +79,9 @@ app.use('*', async (c, next) => {
 const viewer = (c: { get: (k: 'user') => AuthUser }) => c.get('user');
 const ids = (v: string | undefined) => (v ? v.split(',').filter(Boolean) : undefined);
 
+const uploadLimit = bodyLimit({ maxSize: 9 * 1024 * 1024, onError: (c) => c.json({ error: 'Upload too large' }, 413) });
+app.use('/mcp', uploadLimit);
+app.use('/recipes/:id/photos', uploadLimit);
 app.all('/mcp', (c) => handleMcp(c, c.get('user')));
 
 app.get('/me', async (c) => {
@@ -119,6 +125,17 @@ app.post('/recipes', async (c) =>
   c.json(await svc.createRecipe(viewer(c), RecipeCreate.parse(await c.req.json())), 201),
 );
 app.get('/recipes/:id', async (c) => c.json(await svc.getRecipe(viewer(c), c.req.param('id'))));
+app.get('/recipes/:id/photos', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(await svc.photoLinks(viewer(c), z.uuid().parse(c.req.param('id'))));
+});
+app.post('/recipes/:id/photos', async (c) =>
+  c.json(await svc.addPhoto(viewer(c), z.uuid().parse(c.req.param('id')), PhotoInput.parse(await c.req.json())), 201),
+);
+app.delete('/recipes/:id/photos/:photoId', async (c) => {
+  await svc.deletePhoto(viewer(c), z.uuid().parse(c.req.param('id')), z.uuid().parse(c.req.param('photoId')));
+  return c.body(null, 204);
+});
 app.patch('/recipes/:id', async (c) =>
   c.json(await svc.updateRecipe(viewer(c), c.req.param('id'), RecipeUpdate.parse(await c.req.json()))),
 );
@@ -130,7 +147,7 @@ app.post('/recipes/:id/versions', async (c) =>
   c.json(await svc.createVersion(viewer(c), c.req.param('id'), VersionInput.parse(await c.req.json())), 201),
 );
 app.patch('/versions/:id', async (c) =>
-  c.json(await svc.updateVersion(viewer(c), c.req.param('id'), VersionInput.partial().parse(await c.req.json()))),
+  c.json(await svc.updateVersion(viewer(c), c.req.param('id'), VersionUpdate.parse(await c.req.json()))),
 );
 app.delete('/versions/:id', async (c) => {
   await svc.deleteVersion(viewer(c), c.req.param('id'));

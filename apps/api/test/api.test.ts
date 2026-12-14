@@ -1,3 +1,4 @@
+import { cleanPhotos } from '../src/photo-storage.ts';
 import { after, before, test } from 'node:test';
 import { sql } from 'kysely';
 import assert from 'node:assert/strict';
@@ -710,4 +711,77 @@ test('a shared home: invite, join, plan from each other’s cookbooks, shop, lea
   assert.deepEqual(titles(await callAs(bo, 'GET', '/recipes')), ['Dal']);
   await callAs(ana, 'GET', `/recipes/${dal.id}`, undefined, 404);
   await assert.rejects(svc.deleteRecipe(bo, dal.id), /home you've left/);
+});
+
+test('only owners attach photos, shared readers can open them, and edits keep the right step', async (t) => {
+  const outsider = await signUp('Photo test');
+  const make = (title: string) =>
+    svc.createRecipe(me, {
+      title,
+      original: {
+        servings: 1,
+        ingredients: [],
+        nutrition: nutrition(300, 10),
+        steps: [{ text: 'Mix.' }, { text: 'Bake.' }],
+      },
+    });
+  const dish = await make('Bread');
+  const version = dish.versions[0]!;
+  const step = version.steps[1]!;
+  const path = `/recipes/${dish.id}/photos`;
+  const other = await make('Another dish');
+  const image_base64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC';
+  const input = { step_id: step.id, caption: 'Golden crust', image_base64 };
+  const old = process.env;
+  process.env = {
+    ...old,
+    PHOTO_BUCKET_URL: 'https://photos.example.test',
+    REGION: 'auto',
+    ACCESS_KEY_ID: 'test',
+    SECRET_ACCESS_KEY: 'test',
+  };
+  t.after(() => {
+    process.env = old;
+  });
+  const writes: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (req: Request) => {
+    if (req.url.includes(dish.id)) writes.push(req.method);
+    assert.equal(new URL(req.url).hostname, 'photos.example.test');
+    if (req.method === 'PUT') assert.equal(req.headers.get('content-type'), 'image/webp');
+    return new Response(null, { status: 204 });
+  });
+  await callAs(sam, 'POST', path, input, 403);
+  await callAs(outsider, 'GET', path, undefined, 404);
+  await call('POST', `/recipes/${other.id}/photos`, input, 400);
+  await call('POST', path, { ...input, image_base64: 'not a photo' }, 400);
+  assert.deepEqual(writes, []);
+  const photo = await call<Recipe['photos'][number]>('POST', path, input, 201);
+  const copy = await call<RecipeVersion>(
+    'POST',
+    `/recipes/${dish.id}/versions`,
+    {
+      ...version,
+      label: 'Copy',
+      based_on_version_id: version.id,
+    },
+    201,
+  );
+  assert.notEqual(copy.steps[1]!.id, step.id);
+  const [link] = await callAs<{ url: string; id: string }[]>(sam, 'GET', path);
+  assert.equal(link!.id, photo.id);
+  assert.equal(new URL(link!.url).searchParams.get('X-Amz-Expires'), '900');
+  await call('PATCH', `/versions/${version.id}`, { steps: [{ text: 'Oops.' }] }, 400);
+  await call('PATCH', `/versions/${version.id}`, {
+    steps: [{ id: step.id, text: 'Bake until golden.' }, { text: 'Serve.' }],
+  });
+  const read = await svc.getRecipe(sam, dish.id);
+  assert.equal(read.versions[0]!.steps[0]!.id, step.id);
+  assert.deepEqual(read.photos, [{ id: photo.id, caption: input.caption, step_id: step.id }]);
+  await callAs(sam, 'DELETE', path + '/' + photo.id, undefined, 403);
+  await call('DELETE', path + '/' + photo.id, undefined, 204);
+  await call('POST', path, { image_base64 }, 201);
+  await svc.deleteRecipe(me, dish.id);
+  await cleanPhotos();
+  assert.deepEqual(writes, ['PUT', 'PUT', 'DELETE', 'DELETE']);
 });

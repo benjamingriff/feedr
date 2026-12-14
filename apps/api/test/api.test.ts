@@ -181,10 +181,15 @@ test('recipe → version → service → plan → shopping', async () => {
     },
     201,
   );
-  assert.deepEqual(
-    service.portions.map((p) => p.target_kcal),
-    [980, 700, 840, 600],
-  );
+  // Portions created together can come back in either order within a meal.
+  const expected = [
+    { person_id: ben.id, date: '2026-11-02', slot: 'dinner', target_kcal: 980 },
+    { person_id: samProfile.id, date: '2026-11-02', slot: 'dinner', target_kcal: 700 },
+    { person_id: ben.id, date: '2026-11-03', slot: 'lunch', target_kcal: 840 },
+    { person_id: samProfile.id, date: '2026-11-03', slot: 'lunch', target_kcal: 600 },
+  ];
+  assert.equal(service.portions.length, expected.length);
+  for (const portion of expected) contains(service.portions, [portion]);
   const shareSum = service.portions.reduce((s, p) => s + p.share, 0);
   assert.ok(Math.abs(shareSum - 1) < 1e-9);
   assert.equal(service.dish_up.meals.length, 2);
